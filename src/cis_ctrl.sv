@@ -82,16 +82,27 @@ module cis_ctrl #(
             row_sel_q <= '0;
             col_sel_q <= '0;
         end
+        // Detect invalid state where scan is active but no rows or columns are selected.
+        else if (scan_q && (row_sel_q == '0 || col_sel_q == '0)) begin
+            scan_q    <= 1'b0;
+            row_sel_q <= '0;
+            col_sel_q <= '0;
+        end
+        // Idle state: wait for frame start pulse to begin scan.
         else if (!scan_q) begin
+            row_sel_q <= '0;
+            col_sel_q <= '0;
             if (frame_start_pulse) begin
                 scan_q    <= 1'b1;
                 row_sel_q <= N_ROWS'(1);
                 col_sel_q <= COLS_PER_CH'(1);
             end
         end
+        // Scan active: advance row until last row
         else if (!last_row) begin
             row_sel_q <= row_sel_q << 1;
         end
+        // Scan active: advance column and reset the row
         else if (!last_col) begin
             row_sel_q <= N_ROWS'(1);
             col_sel_q <= col_sel_q << 1;
