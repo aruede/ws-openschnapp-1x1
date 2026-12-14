@@ -47,6 +47,14 @@ The testbench is located in `cocotb/chip_top_tb.py`. To run the RTL simulation, 
 make sim
 ```
 
+The standalone `cis_ctrl` testbench can be run with:
+
+```
+make sim-cis-ctrl
+```
+
+Its waveform is written to `cocotb/sim_build/cis_ctrl.fst`.
+
 To run the GL (gate-level) simulation, run the following command:
 
 ```
