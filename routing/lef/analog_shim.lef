@@ -12,21 +12,15 @@ MACRO analog_shim
     USE SIGNAL ;
     PORT
       LAYER Metal2 ;
-        RECT 0.000 0.000 5.000 35.000 ;
+        RECT 0.000 0.000 5.000 75.000 ;
     END
   END pad
   PIN route
-    DIRECTION INOUT ;
-    USE SIGNAL ;
     PORT
       LAYER Metal2 ;
-        RECT 0.000 40.000 5.000 75.000 ;
+        RECT 8.000 0.000 13.000 75.000 ;
     END
   END route
-  OBS
-      LAYER Metal2 ;
-        RECT 0.000 35.000 5.000 40.000 ;
-  END
 END analog_shim
 END LIBRARY
 

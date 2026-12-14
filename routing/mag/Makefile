@@ -9,3 +9,7 @@ MAGIC_RC := .magicrc
 
 gds:  ../gds/$(PROJECT_NAME).gds
 
+cleangds:
+	../gds/$(PROJECT_NAME).gds
+	../lef/$(PROJECT_NAME).lef
+

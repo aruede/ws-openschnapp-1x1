@@ -349,7 +349,7 @@ MACROS:
         - dir::../routing/src/analog_shim.nl.v
       vh:
         - dir::../routing/src/analog_shim.v
-      instances:        
+      instances:
         i_chip_core.u_shim_analog0:
           location: [1029, 376]
           orientation: W
@@ -391,7 +391,7 @@ MACROS:
           orientation: N
         i_chip_core.u_shim_analog13:
           location: [376, 4528]
-          orientation: N        
+          orientation: N
         i_chip_core.u_shim_analog14:
           location: [488, 4741]
           orientation: E
@@ -405,4 +405,7 @@ MACROS:
 PDN_MACRO_CONNECTIONS:
 - "i_chip_core.u_pixel_array VDD VSS VDD VSS"
 
-LVS_INCLUDE_MARCO_NETLISTS: true
+#LVS_INCLUDE_MARCO_NETLISTS: true
+
+MAGIC_EXT_ABSTRACT_CELLS:
+  - analog_shim
