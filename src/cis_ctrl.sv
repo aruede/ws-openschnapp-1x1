@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: © 2025 XXX Authors
+// SPDX-License-Identifier: Apache-2.0
 
 `default_nettype none
 
@@ -9,12 +11,12 @@ module cis_ctrl #(
     input  wire                  clk_i,
     input  wire                  pix_rst_i,
     input  wire                  cnt_rst_i,
-    input  wire                  row_adv_i,
-    input  wire                  col_adv_i,
+    input  wire                  frame_start_i,
 
     output wire [N_COLS-1:0]     pix_rst_o,
     output wire [N_ROWS-1:0]     row_sel_o,
-    output wire [N_COLS-1:0]     col_sel_o
+    output wire [N_COLS-1:0]     col_sel_o,
+    output wire                  busy_o
 );
 
     // -------------------------------------------------------------
@@ -22,12 +24,8 @@ module cis_ctrl #(
     // -------------------------------------------------------------
 
     localparam integer N_CH  = N_COLS / COLS_PER_CH;
-
-    localparam integer ROW_W =
-        (N_ROWS > 1) ? $clog2(N_ROWS) : 1;
-
-    localparam integer COL_W =
-        (COLS_PER_CH > 1) ? $clog2(COLS_PER_CH) : 1;
+    localparam integer ROW_W = (N_ROWS > 1) ? $clog2(N_ROWS) : 1;
+    localparam integer COL_W = (COLS_PER_CH > 1) ? $clog2(COLS_PER_CH) : 1;
 
     localparam integer PIX_GRP   = 8;
     localparam integer GRP_P_BLK = (COLS_PER_CH + PIX_GRP - 1) / PIX_GRP;
@@ -46,46 +44,66 @@ module cis_ctrl #(
     endgenerate
 
     // -------------------------------------------------------------
-    // Counters
+    // Frame start pulse synchronizer
     // -------------------------------------------------------------
 
-    (* keep = "true" *) reg [ROW_W-1:0] row_q;
-    (* keep = "true" *) reg [COL_W-1:0] col_q;
+    reg frame_start_meta_q;
+    reg frame_start_sync_q;
+    reg frame_start_sync_d_q;
+    wire frame_start_pulse = frame_start_sync_q && !frame_start_sync_d_q;
 
-    wire [ROW_W-1:0] row_next =
-        cnt_rst_i            ? {ROW_W{1'b0}} :
-        !row_adv_i           ? row_q :
-        (row_q >= LAST_ROW)  ? {ROW_W{1'b0}} :
-                               row_q + 1'b1;
-
-    wire [COL_W-1:0] col_next =
-        cnt_rst_i            ? {COL_W{1'b0}} :
-        !col_adv_i           ? col_q :
-        (col_q >= LAST_COL)  ? {COL_W{1'b0}} :
-                               col_q + 1'b1;
-
-    always @(posedge clk_i) begin
-        row_q <= row_next;
-        col_q <= col_next;
+    always_ff @(posedge clk_i) begin
+        if (cnt_rst_i) begin
+            frame_start_meta_q <= 1'b0;
+            frame_start_sync_q <= 1'b0;
+            frame_start_sync_d_q <= 1'b0;
+        end
+        else begin
+            frame_start_meta_q <= frame_start_i;
+            frame_start_sync_q <= frame_start_meta_q;
+            frame_start_sync_d_q <= frame_start_sync_q;
+        end
     end
 
     // -------------------------------------------------------------
-    // Registered one-hot decoders
+    // Frame scan sequencer
     // -------------------------------------------------------------
 
-    (* keep = "true" *) reg [N_ROWS-1:0] row_sel_q;
-    (* keep = "true" *) reg [COLS_PER_CH-1:0] col_sel_q;
+    reg scan_q;
+    reg [N_ROWS-1:0]       row_sel_q;
+    reg [COLS_PER_CH-1:0]  col_sel_q;
 
-    integer r;
-    integer c;
+    wire last_row = row_sel_q[N_ROWS-1];
+    wire last_col = col_sel_q[COLS_PER_CH-1];
 
-    always @(posedge clk_i) begin
-        for (r = 0; r < N_ROWS; r = r + 1)
-            row_sel_q[r] <= (row_next == ROW_W'(r));
-
-        for (c = 0; c < COLS_PER_CH; c = c + 1)
-            col_sel_q[c] <= (col_next == COL_W'(c));
+    always_ff @(posedge clk_i) begin
+        if (cnt_rst_i) begin
+            scan_q    <= 1'b0;
+            row_sel_q <= '0;
+            col_sel_q <= '0;
+        end
+        else if (!scan_q) begin
+            if (frame_start_pulse) begin
+                scan_q    <= 1'b1;
+                row_sel_q <= N_ROWS'(1);
+                col_sel_q <= COLS_PER_CH'(1);
+            end
+        end
+        else if (!last_row) begin
+            row_sel_q <= row_sel_q << 1;
+        end
+        else if (!last_col) begin
+            row_sel_q <= N_ROWS'(1);
+            col_sel_q <= col_sel_q << 1;
+        end
+        else begin
+            scan_q    <= 1'b0;
+            row_sel_q <= '0;
+            col_sel_q <= '0;
+        end
     end
+
+    assign busy_o = scan_q;
 
     // -------------------------------------------------------------
     // Pixel reset hierarchical distribution tree

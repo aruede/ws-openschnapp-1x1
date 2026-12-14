@@ -88,11 +88,10 @@ module chip_core #(
 
     (* keep *)
     cis_ctrl ctrl (
-        .clk_i     (clk),
-        .pix_rst_i (input_in[0]),
-        .cnt_rst_i (input_in[1]),
-        .row_adv_i (input_in[2]),
-        .col_adv_i (input_in[3]),
+        .clk_i         (clk),
+        .pix_rst_i     (input_in[0]),
+        .cnt_rst_i     (input_in[1]),
+        .frame_start_i (input_in[2]),
 
         .row_sel_o (row_sel),
         .col_sel_o (col_sel),

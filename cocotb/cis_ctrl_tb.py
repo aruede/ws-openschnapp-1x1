@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import os
-import random
 from pathlib import Path
 
 import cocotb
@@ -15,91 +14,88 @@ N_ROWS = 192
 N_COLS = 256
 COLS_PER_CH = 32
 
+
 class Testbench:
     def __init__(self, dut):
         self.dut = dut
-        self.row = 0
-        self.col = 0
-
-        # Initialize input values and start the clock
         self.dut.clk_i.value = 0
         self.dut.pix_rst_i.value = 0
         self.dut.cnt_rst_i.value = 0
-        self.dut.row_adv_i.value = 0
-        self.dut.col_adv_i.value = 0
+        self.dut.frame_start_i.value = 0
         cocotb.start_soon(Clock(self.dut.clk_i, 10, "ns").start())
 
-    async def cycle(self, cnt_rst=0, row_adv=0, col_adv=0, pix_rst=0):
-        self.dut.cnt_rst_i.value = cnt_rst
-        self.dut.row_adv_i.value = row_adv
-        self.dut.col_adv_i.value = col_adv
-        self.dut.pix_rst_i.value = pix_rst
+    async def reset_cycle(self):
+        self.dut.pix_rst_i.value = 1
+        self.dut.cnt_rst_i.value = 1
+        await RisingEdge(self.dut.clk_i)
+        await Timer(1, "ns")
+        self.dut.pix_rst_i.value = 0
+        self.dut.cnt_rst_i.value = 0
 
+    async def clock_cycle(self):
         await RisingEdge(self.dut.clk_i)
         await Timer(1, "ns")
 
-        if cnt_rst:
-            self.row = 0
-            self.col = 0
-        else:
-            if row_adv:
-                self.row = (self.row + 1) % N_ROWS
-            if col_adv:
-                self.col = (self.col + 1) % COLS_PER_CH
+    def check_no_selection(self):
+        assert int(self.dut.row_sel_o.value) == 0
+        assert int(self.dut.col_sel_o.value) == 0
 
-        assert int(self.dut.row_sel_o.value) == 1 << self.row
-        expected_col = sum(1 << (channel * COLS_PER_CH + self.col)  for channel in range(N_COLS // COLS_PER_CH))
-        assert int(self.dut.col_sel_o.value) == expected_col
-        assert int(self.dut.pix_rst_o.value) == ((1 << N_COLS) - 1 if pix_rst else 0)
-
-
-@cocotb.test()
-async def test_reset_priority(dut):
-    tb = Testbench(dut)
-    # Reset cycle
-    await tb.cycle(cnt_rst=1, pix_rst=1)
-    await tb.cycle()
-
-    # A synchronous counter reset must take priority over both advances.
-    await tb.cycle(row_adv=1, col_adv=1)
-    await tb.cycle(cnt_rst=1, row_adv=1, col_adv=1)
-    await tb.cycle()
-
-
-@cocotb.test()
-async def test_counter_control_simple(dut):
-    tb = Testbench(dut)
-    # Reset cycle
-    await tb.cycle(cnt_rst=1, pix_rst=1)
-    await tb.cycle()
-
-    # Simple row advance
-    for _ in range(N_ROWS*2):
-        await tb.cycle(row_adv=1)
-
-    # Simple column advance
-    for _ in range(COLS_PER_CH*2):
-        await tb.cycle(col_adv=1)
-
-    # Simple pixel reset
-    for _ in range(COLS_PER_CH*2):
-            await tb.cycle(col_adv=1, pix_rst=1)
-
-
-@cocotb.test()
-async def test_counter_control_monkey(dut):
-    tb = Testbench(dut)
-    # Reset cycle
-    await tb.cycle(cnt_rst=1, pix_rst=1)
-    await tb.cycle()
-
-    rng = random.Random(0xC15C)
-    for _ in range(150):
-        await tb.cycle(
-            row_adv=rng.randrange(2),
-            col_adv=rng.randrange(2),
-            pix_rst=rng.randrange(2),
+    def check_selection(self, row, col):
+        assert int(self.dut.row_sel_o.value) == 1 << row
+        expected_col = sum(
+            1 << (channel * COLS_PER_CH + col)
+            for channel in range(N_COLS // COLS_PER_CH)
         )
+        assert int(self.dut.col_sel_o.value) == expected_col
+
+
+@cocotb.test()
+async def test_frame_scan_order(dut):
+    tb = Testbench(dut)
+
+    await tb.reset_cycle()
+
+    # After reset, the selection outputs are all zeros
+    tb.check_no_selection()
+    for _ in range(4):
+        await tb.clock_cycle()
+        tb.check_no_selection()
+
+    # A one-cycle frame_start pulse is synchronized before scanning begins.
+    dut.frame_start_i.value = 1
+    await RisingEdge(dut.frame_start_pulse)
+    await tb.clock_cycle()
+
+    # Scan through all rows and columns, checking that the selection outputs are correct.
+    for col in range(COLS_PER_CH):
+        for row in range(N_ROWS):
+            tb.check_selection(row, col)
+            await tb.clock_cycle()
+
+    # After the scan is complete, the selection outputs are all zeros (although frame_start_i is still high).
+    tb.check_no_selection()
+    for _ in range(10):
+        await tb.clock_cycle()
+        tb.check_no_selection()
+
+    # After frame_start_i goes low, the selection outputs remain all zeros.
+    dut.frame_start_i.value = 0
+    for _ in range(10):
+        await tb.clock_cycle()
+        tb.check_no_selection()
+
+
+@cocotb.test()
+async def test_counter_reset_and_pixel_reset(dut):
+    tb = Testbench(dut)
+
+    await tb.reset_cycle()
+    tb.check_no_selection()
+    assert int(dut.pix_rst_o.value) == (1 << N_COLS) - 1
+
+    await tb.clock_cycle()
+    tb.check_no_selection()
+    assert int(dut.pix_rst_o.value) == 0
 
 
 def cis_ctrl_runner():
@@ -107,7 +103,7 @@ def cis_ctrl_runner():
     runner = get_runner(os.getenv("SIM", "icarus"))
     runner.build(
         sources=[
-            proj_path / "../src/cis_ctrl.v",
+            proj_path / "../src/cis_ctrl.sv",
             proj_path / "cis_ctrl_cell_models.v",
         ],
         hdl_toplevel="cis_ctrl",
