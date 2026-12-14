@@ -21,6 +21,10 @@ MACRO analog_shim
         RECT 8.000 0.000 13.000 75.000 ;
     END
   END route
+  OBS
+      LAYER Metal2 ;
+        RECT 5.000 0.000 8.000 75.000 ;
+  END
 END analog_shim
 END LIBRARY
 

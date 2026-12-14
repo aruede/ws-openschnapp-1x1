@@ -1,11 +1,8 @@
 magic
 tech gf180mcuD
-timestamp 1797232113
+timestamp 1797233262
 << metal2 >>
-rect 0 0 100 1500
-rect 160 0 260 1500
-<< rmetal2 >>
-rect 100 0 160 1500
+rect 0 0 260 1500
 << labels >>
 flabel metal2 s 0 0 100 1500 0 FreeSans 160 0 0 0 pad
 port 0 nsew signal bidirectional
