@@ -81,10 +81,11 @@ module cis_ctrl #(
     // -------------------------------------------------------------
 
     reg scan_q;
-    reg [N_ROWS-1:0]       row_sel_q;
+    reg [N_ROWS:0]         row_sel_q;   // bit 0 = pad (no row selected), bits [N_ROWS:1] = rows 0..N_ROWS-1
     reg [COLS_PER_CH-1:0]  col_sel_q;
+    wire [N_ROWS-1:0]      row_sel_d;
 
-    wire last_row = row_sel_q[N_ROWS-1];
+    wire last_row = row_sel_q[N_ROWS];  // the real last row
     wire last_col = col_sel_q[COLS_PER_CH-1];
 
     always_ff @(posedge clk_i or posedge seq_rst_sync) begin
@@ -93,20 +94,13 @@ module cis_ctrl #(
             row_sel_q <= '0;
             col_sel_q <= '0;
         end
-        // // Detect invalid state where scan is active but no rows or columns are selected.
-        // else if (scan_q && (row_sel_q == '0 || col_sel_q == '0)) begin
-        //     scan_q    <= 1'b0;
-        //     row_sel_q <= '0;
-        //     col_sel_q <= '0;
-        // end
         // Idle state: wait for frame start pulse to begin scan.
         else if (!scan_q) begin
-            scan_q    <= 1'b0;
             row_sel_q <= '0;
             col_sel_q <= '0;
             if (frame_start_pulse) begin
                 scan_q    <= 1'b1;
-                row_sel_q <= N_ROWS'(1);
+                row_sel_q <= (N_ROWS+1)'(1);      // start on the padding bit, so the first column also settles
                 col_sel_q <= COLS_PER_CH'(1);
             end
         end
@@ -119,7 +113,7 @@ module cis_ctrl #(
         // Scan active: advance column and reset the row
         else if (!last_col) begin
             scan_q    <= 1'b1;
-            row_sel_q <= N_ROWS'(1);
+            row_sel_q <= (N_ROWS+1)'(1);          // back to the padding bit, column advances in the same edge
             col_sel_q <= col_sel_q << 1;
         end
         else begin
@@ -128,6 +122,8 @@ module cis_ctrl #(
             col_sel_q <= '0;
         end
     end
+
+    assign row_sel_d = row_sel_q[N_ROWS:1];
 
     assign busy_o = scan_q | seq_rst_sync;
 
@@ -231,7 +227,7 @@ module cis_ctrl #(
         for (i = 0; i < N_ROWS; i = i + 1) begin : g_row
 
             cis_outbuf u_buf (
-                .a(row_sel_q[i]),
+                .a(row_sel_d[i]),
                 .y(row_sel_o[i])
             );
 

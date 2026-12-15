@@ -90,7 +90,7 @@ module chip_core #(
     cis_ctrl ctrl (
         .clk_i         (clk),
         .pix_rst_i     (input_in[0]),
-        .cnt_rst_i     (input_in[1]),
+        .seq_rst_i     (input_in[1]),
         .frame_start_i (input_in[2]),
 
         .row_sel_o (row_sel),
