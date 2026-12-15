@@ -24,14 +24,8 @@ module cis_ctrl #(
     // -------------------------------------------------------------
 
     localparam integer N_CH  = N_COLS / COLS_PER_CH;
-    localparam integer ROW_W = (N_ROWS > 1) ? $clog2(N_ROWS) : 1;
-    localparam integer COL_W = (COLS_PER_CH > 1) ? $clog2(COLS_PER_CH) : 1;
-
     localparam integer PIX_GRP   = 8;
     localparam integer GRP_P_BLK = (COLS_PER_CH + PIX_GRP - 1) / PIX_GRP;
-
-    localparam [ROW_W-1:0] LAST_ROW = ROW_W'(N_ROWS - 1);
-    localparam [COL_W-1:0] LAST_COL = COL_W'(COLS_PER_CH - 1);
 
     // -------------------------------------------------------------
     // Parameter validation
@@ -44,16 +38,27 @@ module cis_ctrl #(
     endgenerate
 
     // -------------------------------------------------------------
+    // Reset synchronizer: async assert, sync deassert
+    // -------------------------------------------------------------
+
+    reg [3:0] rst_sync_q;
+    always_ff @(posedge clk_i or posedge cnt_rst_i) begin
+        if (cnt_rst_i) rst_sync_q <= '1;
+        else           rst_sync_q <= {rst_sync_q[2:0], 1'b0};
+    end
+
+    wire cnt_rst_sync = rst_sync_q[3];
+
+    // -------------------------------------------------------------
     // Frame start pulse synchronizer
     // -------------------------------------------------------------
 
     reg frame_start_meta_q;
     reg frame_start_sync_q;
     reg frame_start_sync_d_q;
-    wire frame_start_pulse = frame_start_sync_q && !frame_start_sync_d_q;
 
     always_ff @(posedge clk_i) begin
-        if (cnt_rst_i) begin
+        if (cnt_rst_sync) begin
             frame_start_meta_q <= 1'b0;
             frame_start_sync_q <= 1'b0;
             frame_start_sync_d_q <= 1'b0;
@@ -64,6 +69,8 @@ module cis_ctrl #(
             frame_start_sync_d_q <= frame_start_sync_q;
         end
     end
+
+    wire frame_start_pulse = frame_start_sync_q && !frame_start_sync_d_q;
 
     // -------------------------------------------------------------
     // Frame scan sequencer
@@ -77,7 +84,7 @@ module cis_ctrl #(
     wire last_col = col_sel_q[COLS_PER_CH-1];
 
     always_ff @(posedge clk_i) begin
-        if (cnt_rst_i) begin
+        if (cnt_rst_sync) begin
             scan_q    <= 1'b0;
             row_sel_q <= '0;
             col_sel_q <= '0;
@@ -90,6 +97,7 @@ module cis_ctrl #(
         end
         // Idle state: wait for frame start pulse to begin scan.
         else if (!scan_q) begin
+            scan_q    <= 1'b0;
             row_sel_q <= '0;
             col_sel_q <= '0;
             if (frame_start_pulse) begin
@@ -100,10 +108,13 @@ module cis_ctrl #(
         end
         // Scan active: advance row until last row
         else if (!last_row) begin
+            scan_q    <= 1'b1;
             row_sel_q <= row_sel_q << 1;
+            col_sel_q <= col_sel_q;
         end
         // Scan active: advance column and reset the row
         else if (!last_col) begin
+            scan_q    <= 1'b1;
             row_sel_q <= N_ROWS'(1);
             col_sel_q <= col_sel_q << 1;
         end

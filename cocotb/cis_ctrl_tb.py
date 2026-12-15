@@ -28,13 +28,12 @@ class Testbench:
         self.dut.pix_rst_i.value = 1
         self.dut.cnt_rst_i.value = 1
         await RisingEdge(self.dut.clk_i)
-        await Timer(1, "ns")
         self.dut.pix_rst_i.value = 0
         self.dut.cnt_rst_i.value = 0
 
     async def clock_cycle(self):
         await RisingEdge(self.dut.clk_i)
-        await Timer(1, "ns")
+        await Timer(1, "ps")
 
     def check_no_selection(self):
         assert int(self.dut.row_sel_o.value) == 0
@@ -48,6 +47,28 @@ class Testbench:
         )
         assert int(self.dut.col_sel_o.value) == expected_col
 
+@cocotb.test()
+async def test_reset_sync(dut):
+    tb = Testbench(dut)
+
+    dut.cnt_rst_i.value = 0
+    assert dut.cnt_rst_sync.value == 'X'
+
+    # Check cnt reset asynchronous assertion
+    await RisingEdge(dut.clk_i)
+    await Timer(3, "ns")
+    dut.cnt_rst_i.value = 1
+    await Timer(1, "ps")
+    assert int(dut.cnt_rst_sync.value) == 1
+
+    # Check cnt reset synchronous deassertion (should take 4 clock cycles)
+    await RisingEdge(dut.clk_i)
+    await Timer(3, "ns")
+    dut.cnt_rst_i.value = 0
+    for _ in range(4):
+        await RisingEdge(dut.clk_i)
+    await Timer(1, "ps")
+    assert int(dut.cnt_rst_sync.value) == 0
 
 @cocotb.test()
 async def test_frame_scan_order(dut):
