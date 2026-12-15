@@ -333,6 +333,9 @@ MACROS:
         - dir::../routing/src/analog_shim.nl.v
       vh:
         - dir::../routing/src/analog_shim.v
+      lib:
+        "*":
+          - dir::../routing/lib/analog_shim.lib
       instances:
         i_chip_core.u_shim_analog0:
           location: [1029, 376]
