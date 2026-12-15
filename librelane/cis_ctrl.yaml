@@ -1,0 +1,9 @@
+meta:
+  version: 3
+  flow: Classic
+
+DESIGN_NAME: cis_ctrl
+VERILOG_FILES:
+  - dir::../src/cis_ctrl.sv
+CLOCK_PORT: clk_i
+CLOCK_PERIOD: 1000
