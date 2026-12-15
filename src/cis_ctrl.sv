@@ -10,7 +10,7 @@ module cis_ctrl #(
 ) (
     input  wire                  clk_i,
     input  wire                  pix_rst_i,
-    input  wire                  cnt_rst_i,
+    input  wire                  seq_rst_i,
     input  wire                  frame_start_i,
 
     output wire [N_COLS-1:0]     pix_rst_o,
@@ -41,24 +41,28 @@ module cis_ctrl #(
     // Reset synchronizer: async assert, sync deassert
     // -------------------------------------------------------------
 
+    (* keep = "true" *)
     reg [3:0] rst_sync_q;
-    always_ff @(posedge clk_i or posedge cnt_rst_i) begin
-        if (cnt_rst_i) rst_sync_q <= '1;
+
+    always_ff @(posedge clk_i or posedge seq_rst_i) begin
+        if (seq_rst_i) rst_sync_q <= '1;
         else           rst_sync_q <= {rst_sync_q[2:0], 1'b0};
     end
 
-    wire cnt_rst_sync = rst_sync_q[3];
+    wire seq_rst_sync = rst_sync_q[3];
 
     // -------------------------------------------------------------
     // Frame start pulse synchronizer
     // -------------------------------------------------------------
 
+    (* keep = "true" *)
     reg frame_start_meta_q;
+    (* keep = "true" *)
     reg frame_start_sync_q;
     reg frame_start_sync_d_q;
 
-    always_ff @(posedge clk_i) begin
-        if (cnt_rst_sync) begin
+    always_ff @(posedge clk_i or posedge seq_rst_sync) begin
+        if (seq_rst_sync) begin
             frame_start_meta_q <= 1'b0;
             frame_start_sync_q <= 1'b0;
             frame_start_sync_d_q <= 1'b0;
@@ -83,18 +87,18 @@ module cis_ctrl #(
     wire last_row = row_sel_q[N_ROWS-1];
     wire last_col = col_sel_q[COLS_PER_CH-1];
 
-    always_ff @(posedge clk_i) begin
-        if (cnt_rst_sync) begin
+    always_ff @(posedge clk_i or posedge seq_rst_sync) begin
+        if (seq_rst_sync) begin
             scan_q    <= 1'b0;
             row_sel_q <= '0;
             col_sel_q <= '0;
         end
-        // Detect invalid state where scan is active but no rows or columns are selected.
-        else if (scan_q && (row_sel_q == '0 || col_sel_q == '0)) begin
-            scan_q    <= 1'b0;
-            row_sel_q <= '0;
-            col_sel_q <= '0;
-        end
+        // // Detect invalid state where scan is active but no rows or columns are selected.
+        // else if (scan_q && (row_sel_q == '0 || col_sel_q == '0)) begin
+        //     scan_q    <= 1'b0;
+        //     row_sel_q <= '0;
+        //     col_sel_q <= '0;
+        // end
         // Idle state: wait for frame start pulse to begin scan.
         else if (!scan_q) begin
             scan_q    <= 1'b0;
@@ -125,7 +129,7 @@ module cis_ctrl #(
         end
     end
 
-    assign busy_o = scan_q;
+    assign busy_o = scan_q | seq_rst_sync;
 
     // -------------------------------------------------------------
     // Pixel reset hierarchical distribution tree

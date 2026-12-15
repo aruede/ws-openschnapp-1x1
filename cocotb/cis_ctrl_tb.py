@@ -9,27 +9,29 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, Timer
 from cocotb_tools.runner import get_runner
 
-
 N_ROWS = 192
 N_COLS = 256
 COLS_PER_CH = 32
-
 
 class Testbench:
     def __init__(self, dut):
         self.dut = dut
         self.dut.clk_i.value = 0
         self.dut.pix_rst_i.value = 0
-        self.dut.cnt_rst_i.value = 0
+        self.dut.seq_rst_i.value = 0
         self.dut.frame_start_i.value = 0
         cocotb.start_soon(Clock(self.dut.clk_i, 10, "ns").start())
 
     async def reset_cycle(self):
         self.dut.pix_rst_i.value = 1
-        self.dut.cnt_rst_i.value = 1
+        self.dut.seq_rst_i.value = 1
+        await RisingEdge(self.dut.clk_i)
         await RisingEdge(self.dut.clk_i)
         self.dut.pix_rst_i.value = 0
-        self.dut.cnt_rst_i.value = 0
+        self.dut.seq_rst_i.value = 0
+        for _ in range(4):
+            await RisingEdge(self.dut.clk_i)
+            await Timer(1, "ps")
 
     async def clock_cycle(self):
         await RisingEdge(self.dut.clk_i)
@@ -47,28 +49,29 @@ class Testbench:
         )
         assert int(self.dut.col_sel_o.value) == expected_col
 
+
 @cocotb.test()
 async def test_reset_sync(dut):
     tb = Testbench(dut)
 
-    dut.cnt_rst_i.value = 0
-    assert dut.cnt_rst_sync.value == 'X'
+    dut.seq_rst_i.value = 0
+    assert dut.seq_rst_sync.value == 'X'
 
-    # Check cnt reset asynchronous assertion
+    # Check seq reset asynchronous assertion
     await RisingEdge(dut.clk_i)
     await Timer(3, "ns")
-    dut.cnt_rst_i.value = 1
+    dut.seq_rst_i.value = 1
     await Timer(1, "ps")
-    assert int(dut.cnt_rst_sync.value) == 1
+    assert int(dut.seq_rst_sync.value) == 1
 
-    # Check cnt reset synchronous deassertion (should take 4 clock cycles)
+    # Check seq reset synchronous deassertion (should take 4 clock cycles)
     await RisingEdge(dut.clk_i)
     await Timer(3, "ns")
-    dut.cnt_rst_i.value = 0
+    dut.seq_rst_i.value = 0
     for _ in range(4):
-        await RisingEdge(dut.clk_i)
-    await Timer(1, "ps")
-    assert int(dut.cnt_rst_sync.value) == 0
+        await tb.clock_cycle()
+    assert int(dut.seq_rst_sync.value) == 0
+
 
 @cocotb.test()
 async def test_frame_scan_order(dut):
@@ -105,17 +108,41 @@ async def test_frame_scan_order(dut):
         await tb.clock_cycle()
         tb.check_no_selection()
 
+    # After another frame_start_i pulse, the scan starts again from the beginning.
+    dut.frame_start_i.value = 1
+    await RisingEdge(dut.frame_start_pulse)
+    await tb.clock_cycle()
+
+    # Scan through all rows and columns, checking that the selection outputs are correct.
+    for row in range(N_ROWS):
+        tb.check_selection(row, 0)
+        await tb.clock_cycle()
+
 
 @cocotb.test()
-async def test_counter_reset_and_pixel_reset(dut):
+async def test_sequencer_reset(dut):
     tb = Testbench(dut)
 
     await tb.reset_cycle()
     tb.check_no_selection()
-    assert int(dut.pix_rst_o.value) == (1 << N_COLS) - 1
 
     await tb.clock_cycle()
     tb.check_no_selection()
+    assert int(dut.pix_rst_o.value) == 0
+
+
+@cocotb.test()
+async def test_pixel_reset(dut):
+    tb = Testbench(dut)
+
+    # Assert pixel reset and check that the output is all ones.
+    dut.pix_rst_i.value = 1
+    await tb.clock_cycle()
+    assert int(dut.pix_rst_o.value) == (1 << N_COLS) - 1
+
+    # Deassert pixel reset and check that the output is all zeros.
+    dut.pix_rst_i.value = 0
+    await tb.clock_cycle()
     assert int(dut.pix_rst_o.value) == 0
 
 
