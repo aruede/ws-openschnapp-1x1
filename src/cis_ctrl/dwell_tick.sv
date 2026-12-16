@@ -14,6 +14,16 @@ module dwell_tick (
 
   logic [1:0] dwell_meta_q, dwell_sync_q, dwell_q;
 
+  // NOTE: dwell_sel_i is a multi-bit async bus synchronized bit by bit with
+  // plain 2-FF synchronizers. This is not a correct multi-bit CDC: on a
+  // change (e.g. 01 -> 10) the bits can resolve in different cycles, so
+  // dwell_sync_q may show a transient wrong value (00 or 11) for one cycle.
+  // Accepted as sufficient here: dwell_sel_i is quasi-static (set from the
+  // board while idle) and is frozen into dwell_q for the whole scan. Usage
+  // requirement: keep dwell_sel_i stable for a few clock cycles before the
+  // frame_start rising edge, otherwise the wrong dwell may be latched for
+  // that frame. A proper fix would be a stability check (latch only after
+  // N equal samples) or a handshake.
   always_ff @(posedge clk_i) begin
     dwell_meta_q <= dwell_sel_i;
     dwell_sync_q <= dwell_meta_q;

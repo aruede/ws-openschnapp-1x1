@@ -28,11 +28,15 @@ module sequencer #(
   logic frame_start_sync_d_q;
   logic frame_start_pulse;
 
+  // Reset to 1 (not 0): if frame_start_i is still held high when reset is
+  // released, the synchronizer must not see a 0->1 transition, otherwise a
+  // frame would start without a new frame_start edge. A fresh rising edge
+  // (input low, then high) is always required after reset.
   always_ff @(posedge clk_i or posedge rst_i) begin
     if (rst_i) begin
-      frame_start_meta_q   <= 1'b0;
-      frame_start_sync_q   <= 1'b0;
-      frame_start_sync_d_q <= 1'b0;
+      frame_start_meta_q   <= 1'b1;
+      frame_start_sync_q   <= 1'b1;
+      frame_start_sync_d_q <= 1'b1;
     end else begin
       frame_start_meta_q   <= frame_start_i;
       frame_start_sync_q   <= frame_start_meta_q;

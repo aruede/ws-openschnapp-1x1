@@ -149,6 +149,10 @@ module chip_top #(
     );
     
     // Normal input
+    // TODO(open, check with analog/board side): consider a Schmitt-trigger pad
+    // (in_s) here. rst_n drives async reset/set pins via the reset synchronizer
+    // in cis_ctrl; a slow or noisy board edge on a non-hysteresis input can
+    // produce runt pulses that reset only part of the sequencer state.
     (* keep *)
     `gf180mcu_xxx_io__in_c rst_n_pad (
         `ifdef USE_POWER_PINS
@@ -167,6 +171,11 @@ module chip_top #(
 
     generate
     for (genvar i=0; i<NUM_INPUT_PADS; i++) begin : inputs
+        // TODO(open, check with analog/board side): consider Schmitt-trigger
+        // pads (in_s) at least for input[1] (seq_rst, async reset like rst_n)
+        // and input[0] (pix_rst, buffered straight to the pixel array).
+        // input[2] (frame_start) and input[4:3] (dwell_sel) are synchronized
+        // and less critical. See chip_core for the input mapping.
         (* keep *)
         `gf180mcu_xxx_io__in_c pad (
             `ifdef USE_POWER_PINS
