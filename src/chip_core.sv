@@ -45,17 +45,16 @@ module chip_core #(
     assign bidir_pd = '0;
 
     logic _unused;
-    assign _unused = &{bidir_in, rst_n, input_in};
+    assign _unused = &{bidir_in};
 
     assign bidir_out = '0;   // or route debug signals here
 
-    wire [NUM_ANALOG_PADS-1:0] analog_shim;
+    logic [NUM_ANALOG_PADS-1:0] analog_shim;
 
     wire [191:0] row_sel;
     wire [255:0] col_sel;
     wire [255:0] pix_rst;
 
-    (* keep *)
     ip_pixel_array u_pixel_array (
         `ifdef USE_POWER_PINS
             .VDD     (VDD),
@@ -86,9 +85,11 @@ module chip_core #(
         .row_select(row_sel)
     );
 
-    (* keep *)
+    wire rst = ~rst_n;
+
     cis_ctrl ctrl (
         .clk_i         (clk),
+        .rst_i         (rst),
         .pix_rst_i     (input_in[0]),
         .seq_rst_i     (input_in[1]),
         .frame_start_i (input_in[2]),
