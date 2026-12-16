@@ -7,5 +7,6 @@ VERILOG_FILES:
   - dir::../src/cis_ctrl/cis_ctrl.sv
   - dir::../src/cis_ctrl/sequencer.sv
   - dir::../src/cis_ctrl/dwell_tick.sv
+  - dir::../src/cis_ctrl/cis_outbuf.sv
 CLOCK_PORT: clk_i
 CLOCK_PERIOD: 1000

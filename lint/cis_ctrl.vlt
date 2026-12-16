@@ -1,0 +1,13 @@
+// Lint waivers for cis_ctrl, used by "make lint-cis-ctrl".
+// (Note: a comment must not start with the tool name, or it is parsed as a pragma.)
+// Every waiver must say why it is safe. Prefer fixing the RTL over adding a waiver.
+
+`verilator_config
+
+// Foundry/community standard-cell models are not ours to lint.
+lint_off -file "*/gf180mcu_as_sc_mcu7t3v3.v"
+
+// Reset synchronizer (async assert, sync deassert): rst_sync_q is shifted
+// synchronously and its last stage is, by design, the async reset of the
+// sequencer. Waived for this signal only.
+lint_off -rule SYNCASYNCNET -file "*/cis_ctrl.sv" -match "*rst_sync_q*"
