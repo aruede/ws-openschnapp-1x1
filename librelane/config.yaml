@@ -33,6 +33,8 @@ VERILOG_FILES:
 - dir::../src/chip_top.sv
 - dir::../src/chip_core.sv
 - dir::../src/cis_ctrl/cis_ctrl.sv
+- dir::../src/cis_ctrl/sequencer.sv
+- dir::../src/cis_ctrl/dwell_tick.sv
 
 # Enable plugin for better SystemVerilog support
 # USE_SLANG: True

@@ -5,5 +5,7 @@ meta:
 DESIGN_NAME: cis_ctrl
 VERILOG_FILES:
   - dir::../src/cis_ctrl/cis_ctrl.sv
+  - dir::../src/cis_ctrl/sequencer.sv
+  - dir::../src/cis_ctrl/dwell_tick.sv
 CLOCK_PORT: clk_i
 CLOCK_PERIOD: 1000

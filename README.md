@@ -53,7 +53,7 @@ The standalone `cis_ctrl` testbench can be run with:
 make sim-cis-ctrl
 ```
 
-Its waveform is written to `cocotb/sim_build/cis_ctrl.fst`.
+It builds and tests the DUT once per parameter set: `small` (6x12 array, fast full scans at every dwell setting) and `full` (the real 192x256 array). See `CONFIGS` in `cocotb/cis_ctrl_tb.py`. Run a single set with `CIS_CFG=small make sim-cis-ctrl`. Waveforms are written to `cocotb/sim_build/cis_ctrl_<cfg>/cis_ctrl.fst`.
 
 To run the GL (gate-level) simulation, run the following command:
 

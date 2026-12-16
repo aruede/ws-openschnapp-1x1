@@ -19,10 +19,11 @@ module dwell_tick (
     dwell_sync_q <= dwell_meta_q;
   end
 
-  // in idle, use the value about to be latched
+  // dwell_q tracks the synchronized input while idle and is frozen
+  // for the duration of a scan, so the dwell time cannot change mid-frame.
+  // In idle, use the value about to be latched.
   logic [1:0] dwell_eff;
-  // assign dwell_eff = busy_i ? dwell_q : dwell_sync_q;
-  assign dwell_eff = dwell_sync_q;
+  assign dwell_eff = busy_i ? dwell_q : dwell_sync_q;
 
   localparam integer DwellPreWidth = 6;
   logic [DwellPreWidth-1:0] pre_q;
@@ -48,7 +49,6 @@ module dwell_tick (
       end else begin
           pre_q      <= pre_d;
           pix_tick_q <= ((pre_d & pre_mask) == pre_mask);
-        //   if (!busy_i && frame_start_pulse) dwell_q <= dwell_sync_q;
           if (!busy_i) dwell_q <= dwell_sync_q;
       end
   end
