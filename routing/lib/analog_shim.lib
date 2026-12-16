@@ -1,0 +1,47 @@
+library (analog_shim) {
+  comment : "Placeholder liberty for analog_shim";
+  delay_model : table_lookup;
+
+  time_unit : "1ns";
+  voltage_unit : "1V";
+  current_unit : "1mA";
+  pulling_resistance_unit : "1kohm";
+  leakage_power_unit : "1nW";
+  capacitive_load_unit (1, pf);
+
+  nom_process : 1.0;
+  nom_temperature : 25.0;
+  nom_voltage : 3.3;
+
+  operating_conditions (typical) {
+    process : 1.0;
+    temperature : 25.0;
+    voltage : 3.3;
+  }
+  default_operating_conditions : typical;
+
+  default_inout_pin_cap : 0.001;
+  default_input_pin_cap : 0.001;
+  default_output_pin_cap : 0.0;
+  default_fanout_load : 1.0;
+  default_max_transition : 5.0;
+
+  cell (analog_shim) {
+    area : 15.0;
+    dont_touch : true;
+    dont_use : true;
+    is_macro_cell : true;
+
+    pin (pad) {
+      direction : inout;
+      capacitance : 0.001;
+      max_transition : 5.0;
+    }
+
+    pin (route) {
+      direction : inout;
+      capacitance : 0.001;
+      max_transition : 5.0;
+    }
+  }
+}
