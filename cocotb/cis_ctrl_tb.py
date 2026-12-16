@@ -75,7 +75,6 @@ async def test_reset_sync(dut):
     dut.seq_rst_i.value = 0
     for _ in range(4):
         await tb.clock_cycle()
-#     assert int(dut.seq_rst_sync.value) == 0
 
 
 @cocotb.test()
@@ -92,14 +91,14 @@ async def test_frame_scan_order(dut):
 
     # A one-cycle frame_start pulse is synchronized before scanning begins.
     dut.frame_start_i.value = 1
-    await RisingEdge(dut.frame_start_pulse)
+    await RisingEdge(dut.i_sequencer.frame_start_pulse)
     await tb.clock_cycle()
 
     # Scan through all rows and columns, checking that the selection outputs are correct.
     tb.clock_cycle_count = 0
     for col in range(COLS_PER_CH):
         for row in range(N_ROWS+1):
-            # Pad cycle after last row of each column, where the selection outputs are all zeros.
+            # One padding cycle (where row is all 0) at the start of each row cycle
             if row == 0:
                 assert int(dut.row_sel_o.value) == 0, f"Expected row_sel_o to be 0, but got {int(dut.row_sel_o.value)}"
                 expected_col = tb.expected_col(col)
@@ -123,7 +122,7 @@ async def test_frame_scan_order(dut):
 
     # After another frame_start_i pulse, the scan starts again from the beginning.
     dut.frame_start_i.value = 1
-    await RisingEdge(dut.frame_start_pulse)
+    await RisingEdge(dut.i_sequencer.frame_start_pulse)
     await tb.clock_cycle()
 
     # Scan through all rows and columns, checking that the selection outputs are correct.
@@ -168,7 +167,8 @@ def cis_ctrl_runner():
     runner = get_runner(os.getenv("SIM", "icarus"))
     runner.build(
         sources=[
-            proj_path / "../src/cis_ctrl.sv",
+            proj_path / "../src/cis_ctrl/cis_ctrl.sv",
+            proj_path / "../src/cis_ctrl/sequencer.sv",
             proj_path / "../gf180mcu/ciel/gf180mcu/versions/2fdf40d5736413bb321c31418462aefc17b919b8/gf180mcuD/libs.ref/gf180mcu_as_sc_mcu7t3v3/verilog/gf180mcu_as_sc_mcu7t3v3.v"
         ],
         hdl_toplevel="cis_ctrl",
