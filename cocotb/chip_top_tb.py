@@ -1,15 +1,26 @@
 # SPDX-FileCopyrightText: © 2025 Project Template Contributors
 # SPDX-License-Identifier: Apache-2.0
 
+"""Chip-level tests for chip_top.
+
+The chip is driven only through its pads. The pixel array is a blackbox, so
+its input ports (row_select / col_select / col_reset) are observed directly
+on the ip_pixel_array instance. This checks the complete path
+pad -> chip_core wiring -> cis_ctrl -> array ports, including pad mapping:
+
+  input[0] = pix_rst     input[1] = seq_rst     input[2] = frame_start
+  input[4:3] = dwell_sel input[5..] unused      bidir[0] = busy (others 0)
+"""
+
 import os
 import random
-import logging
+import sys
 from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import Timer, Edge, RisingEdge, FallingEdge, ClockCycles
-from cocotb_tools.runner import get_runner
+from cocotb.triggers import FallingEdge, Timer
+from cocotb_tools.runner import get_results, get_runner
 
 sim = os.getenv("SIM", "icarus")
 gl = os.getenv("GL", False)
@@ -22,71 +33,303 @@ slot = os.getenv("SLOT", "1x1")
 
 hdl_toplevel = "chip_top"
 
-async def set_defaults(dut):
-    dut.input_PAD.value = 0
+# Input pad indices (see chip_core.sv)
+IN_PIX_RST = 0
+IN_SEQ_RST = 1
+IN_FRAME_START = 2
+IN_DWELL_LSB = 3  # dwell_sel = input[4:3]
+IN_FIRST_UNUSED = 5
+BIDIR_BUSY = 0
 
-async def enable_power(dut):
-    dut.VDD.value = 1
-    dut.VSS.value = 0
-
-async def start_clock(clock, freq=50):
-    """Start the clock @ freq MHz"""
-    c = Clock(clock, 1 / freq * 1000, "ns")
-    cocotb.start_soon(c.start())
-
-
-async def reset(reset, active_low=True, time_ns=1000):
-    """Reset dut"""
-    cocotb.log.info("Reset asserted...")
-
-    reset.value = not active_low
-    await Timer(time_ns, "ns")
-    reset.value = active_low
-
-    cocotb.log.info("Reset deasserted.")
+# Array organisation (must match ip_pixel_array / cis_ctrl defaults)
+COLS_PER_CH = 32
 
 
-async def start_up(dut):
-    """Startup sequence"""
-    await set_defaults(dut)
-    if gl:
-        await enable_power(dut)
-    await start_clock(dut.clk_PAD)
-    await reset(dut.rst_n_PAD)
+class Chip:
+    """Pad-level driver/monitor. All inputs change and all outputs are sampled
+    on the falling clock edge, so pad model delays never race the clock."""
+
+    def __init__(self, dut):
+        self.dut = dut
+        self.n_inputs = len(dut.input_PAD)
+        self.n_bidir = len(dut.bidir_PAD)
+        self._inputs = 0
+        # Pixel array instance: hierarchical in RTL, escaped flat name in GL.
+        if gl:
+            self.array = dut["i_chip_core.u_pixel_array"]
+        else:
+            self.array = dut.i_chip_core.u_pixel_array
+        self.n_rows = len(self.array.row_select)
+        self.n_cols = len(self.array.col_select)
+        self.n_ch = self.n_cols // COLS_PER_CH
+
+    # ---------------- stimulus ----------------
+
+    def set_input(self, bit, value):
+        if value:
+            self._inputs |= 1 << bit
+        else:
+            self._inputs &= ~(1 << bit)
+        self.dut.input_PAD.value = self._inputs
+
+    def set_dwell(self, dwell):
+        self.set_input(IN_DWELL_LSB, dwell & 1)
+        self.set_input(IN_DWELL_LSB + 1, (dwell >> 1) & 1)
+
+    async def cycles(self, n=1):
+        for _ in range(n):
+            await FallingEdge(self.dut.clk_PAD)
+
+    async def start_up(self):
+        """Power, clock, and a reset through rst_n_PAD."""
+        self.dut.input_PAD.value = 0
+        self.dut.rst_n_PAD.value = 0
+        if gl:
+            self.dut.VDD.value = 1
+            self.dut.VSS.value = 0
+        cocotb.start_soon(Clock(self.dut.clk_PAD, 20, "ns").start())
+        await self.cycles(5)
+        self.dut.rst_n_PAD.value = 1
+        await self.cycles(8)  # reset synchronizer release (4 stages) + margin
+
+    # ---------------- observation ----------------
+
+    @property
+    def busy(self):
+        return int(self.dut.bidir_PAD.value) >> BIDIR_BUSY & 1
+
+    def bidir(self):
+        """All bidir pads; int() fails on X/Z, i.e. if a pad is not driven."""
+        return int(self.dut.bidir_PAD.value)
+
+    def row_select(self):
+        return int(self.array.row_select.value)
+
+    def col_select(self):
+        return int(self.array.col_select.value)
+
+    def col_reset(self):
+        return int(self.array.col_reset.value)
+
+    def expected_col(self, col):
+        return sum(1 << (ch * COLS_PER_CH + col) for ch in range(self.n_ch))
+
+    def check_idle(self, where=""):
+        assert self.row_select() == 0, f"{where}: row_select not idle: {self.row_select():#x}"
+        assert self.col_select() == 0, f"{where}: col_select not idle: {self.col_select():#x}"
+        assert self.busy == 0, f"{where}: busy pad high"
+
+    def tick_index(self):
+        """Scan position from the array ports: col * (n_rows + 1) + slot,
+        slot 0 = padding tick, slot r+1 = row r. Checks one-hot row select and
+        identical column select in every channel."""
+        row = self.row_select()
+        col_sel = self.col_select()
+        assert row & (row - 1) == 0, f"row_select not one-hot: {row:#x}"
+        col_ch = col_sel & ((1 << COLS_PER_CH) - 1)
+        assert col_ch and col_ch & (col_ch - 1) == 0, f"col_select not one-hot: {col_sel:#x}"
+        col = col_ch.bit_length() - 1
+        assert col_sel == self.expected_col(col), (
+            f"col_select differs between channels: {col_sel:#x}"
+        )
+        return col * (self.n_rows + 1) + row.bit_length()
+
+    @property
+    def frame_ticks(self):
+        return COLS_PER_CH * (self.n_rows + 1)
+
+    async def wait_busy(self, value, timeout=100_000):
+        for n in range(timeout):
+            if self.busy == value:
+                return n
+            await self.cycles()
+        raise AssertionError(f"Timeout waiting for busy pad == {value}")
+
+    async def start_frame(self):
+        """Rising edge on frame_start; returns once the busy pad is high."""
+        self.set_input(IN_FRAME_START, 0)
+        await self.cycles(4)
+        self.set_input(IN_FRAME_START, 1)
+        await self.wait_busy(1, timeout=20)
+
+    async def measure_tick_period(self, n=4, timeout=5000):
+        """Cycles between consecutive changes of the array row_select."""
+        prev, count, periods = self.row_select(), None, []
+        for _ in range(timeout):
+            await self.cycles()
+            if count is not None:
+                count += 1
+            cur = self.row_select()
+            if cur != prev:
+                if count is not None:
+                    periods.append(count)
+                    if len(periods) == n:
+                        return periods
+                count, prev = 0, cur
+        raise AssertionError(f"Timeout measuring tick period, got {periods}")
 
 
 @cocotb.test()
-async def test_counter(dut):
-    """Run the counter test"""
+async def test_idle_after_reset(dut):
+    """After rst_n the array is deselected, nothing is reset, and all bidir
+    pads are actively driven low (busy = 0, unused outputs = 0)."""
+    chip = Chip(dut)
+    await chip.start_up()
 
-    # Create a logger for this testbench
-    logger = logging.getLogger("my_testbench")
+    for _ in range(20):
+        chip.check_idle("after reset")
+        assert chip.col_reset() == 0, "col_reset active after reset"
+        assert chip.bidir() == 0, f"bidir pads not all 0: {chip.bidir():#x}"
+        await chip.cycles()
 
-    logger.info("Startup sequence...")
+    if not gl:
+        core = dut.i_chip_core
+        assert int(core.input_pu.value) == 0 and int(core.input_pd.value) == 0, "input pulls enabled"
+        assert int(core.bidir_oe.value) == (1 << chip.n_bidir) - 1, "bidir pads not all outputs"
+        assert int(core.bidir_pu.value) == 0 and int(core.bidir_pd.value) == 0, "bidir pulls enabled"
 
-    # Start up
-    await start_up(dut)
 
-    logger.info("Running the test...")
+@cocotb.test()
+async def test_pix_rst_pad(dut):
+    """input[0] drives col_reset of all columns, combinationally (no clock
+    edge needed), also while the chip is in reset."""
+    chip = Chip(dut)
+    await chip.start_up()
+    all_cols = (1 << chip.n_cols) - 1
 
-    # Wait for some time...
-    await ClockCycles(dut.clk_PAD, 10)
+    for in_reset in (False, True):
+        dut.rst_n_PAD.value = 0 if in_reset else 1
+        await chip.cycles(2)
+        chip.set_input(IN_PIX_RST, 1)
+        await Timer(5, "ns")  # > pad model delay (#1), < half clock period
+        assert chip.col_reset() == all_cols, f"col_reset not all 1 (in_reset={in_reset})"
+        chip.set_input(IN_PIX_RST, 0)
+        await Timer(5, "ns")  # > pad model delay (#1), < half clock period
+        assert chip.col_reset() == 0, f"col_reset not all 0 (in_reset={in_reset})"
 
-    # Please note that cocotb cannpt write to individual bits of a vector.
-    # If you need to write to individual bits, you can separate e.g. the 
-    # bidir_PAD vector into individual bits through a tb wrapper.
-    # Even better, use individual pad names for each bit.
+    # pix_rst must not start or disturb the sequencer.
+    dut.rst_n_PAD.value = 1
+    await chip.cycles(8)
+    chip.check_idle("after pix_rst")
 
-    # Start the counter by setting all inputs to 1
-    dut.input_PAD.value = -1
 
-    # Wait for a number of clock cycles
-    await ClockCycles(dut.clk_PAD, 100)
+@cocotb.test()
+async def test_full_frame_via_pads(dut):
+    """One complete frame at dwell 0, started via the frame_start pad, checked
+    at the array ports every clock: correct scan order, one-hot selection,
+    busy pad high for exactly one frame, idle afterwards."""
+    chip = Chip(dut)
+    await chip.start_up()
+    chip.set_dwell(0)
+    await chip.start_frame()
 
-    # # Check the end result of the counter
-    # assert dut.bidir_PAD.value == 100 - 1
+    busy_cycles = 0
+    expected = 0
+    while chip.busy:
+        idx = chip.tick_index()
+        assert idx == expected, f"Scan order: expected tick {expected}, got {idx}"
+        expected += 1
+        busy_cycles += 1
+        await chip.cycles()
+        assert busy_cycles <= chip.frame_ticks, "busy pad high longer than one frame"
 
-    logger.info("Done!")
+    assert busy_cycles == chip.frame_ticks, (
+        f"Frame lasted {busy_cycles} cycles, expected {chip.frame_ticks}"
+    )
+    for _ in range(10):
+        chip.check_idle("after frame")
+        await chip.cycles()
+
+
+@cocotb.test()
+async def test_dwell_pads(dut):
+    """dwell_sel pads input[4:3] set the tick length 4^dwell. Using dwell 1
+    and 2 checks the bit order of the two pads."""
+    chip = Chip(dut)
+    await chip.start_up()
+
+    for dwell in (1, 2, 0):
+        chip.set_dwell(dwell)
+        await chip.cycles(4)  # dwell must be stable before frame_start
+        await chip.start_frame()
+        periods = await chip.measure_tick_period(n=4)
+        assert all(p == 4**dwell for p in periods), (
+            f"dwell pads = {dwell}: expected {4**dwell} cycles/tick, got {periods}"
+        )
+        # Abort the frame to keep the test short.
+        chip.set_input(IN_SEQ_RST, 1)
+        await chip.cycles(2)
+        chip.set_input(IN_SEQ_RST, 0)
+        await chip.cycles(8)
+        chip.check_idle(f"after dwell {dwell}")
+
+
+@cocotb.test()
+async def test_abort_via_pads(dut):
+    """seq_rst (input[1]) and rst_n abort a running scan; the array is
+    deselected, the chip stays idle, and the next frame starts from row 0 /
+    column 0."""
+    chip = Chip(dut)
+    await chip.start_up()
+    chip.set_dwell(0)
+
+    for name in ("seq_rst", "rst_n"):
+        await chip.start_frame()
+        await chip.cycles(chip.frame_ticks // 2)
+        assert chip.busy == 1
+        mid = chip.tick_index()
+        dut._log.info(f"Aborting with {name} at tick {mid}/{chip.frame_ticks}")
+
+        if name == "seq_rst":
+            chip.set_input(IN_SEQ_RST, 1)
+        else:
+            dut.rst_n_PAD.value = 0
+        await chip.cycles(3)
+        chip.check_idle(f"{name} asserted")
+
+        if name == "seq_rst":
+            chip.set_input(IN_SEQ_RST, 0)
+        else:
+            dut.rst_n_PAD.value = 1
+        # frame_start pad is still high: no frame may start by itself.
+        for _ in range(20):
+            await chip.cycles()
+            chip.check_idle(f"after {name} release")
+
+        # Next frame starts from the beginning.
+        await chip.start_frame()
+        for expected in range(chip.n_rows + 2):
+            idx = chip.tick_index()
+            assert idx == expected, f"Restart after {name}: expected tick {expected}, got {idx}"
+            await chip.cycles()
+
+        chip.set_input(IN_SEQ_RST, 1)
+        await chip.cycles(2)
+        chip.set_input(IN_SEQ_RST, 0)
+        await chip.cycles(8)
+
+
+@cocotb.test()
+async def test_unused_inputs_ignored(dut):
+    """Toggling the unused input pads (input[5..]) randomly during a scan
+    has no effect: the scan advances exactly one tick per clock and pix_rst
+    stays inactive."""
+    chip = Chip(dut)
+    await chip.start_up()
+    chip.set_dwell(0)
+    await chip.start_frame()
+
+    rng = random.Random(1234)
+    prev = chip.tick_index()
+    for _ in range(min(500, chip.frame_ticks - 10)):
+        for bit in range(IN_FIRST_UNUSED, chip.n_inputs):
+            chip.set_input(bit, rng.getrandbits(1))
+        await chip.cycles()
+        idx = chip.tick_index()
+        assert idx == prev + 1, f"Scan disturbed by unused inputs: {prev} -> {idx}"
+        assert chip.col_reset() == 0, "col_reset toggled by unused inputs"
+        assert chip.busy == 1
+        prev = idx
 
 
 def chip_top_runner():
@@ -121,23 +364,25 @@ def chip_top_runner():
         sources.append(proj_path / "../src/cis_ctrl/dwell_tick.sv")
         sources.append(proj_path / "../src/cis_ctrl/cis_outbuf.sv")
         sources.append(proj_path / "../gf180mcu/ciel/gf180mcu/versions/2fdf40d5736413bb321c31418462aefc17b919b8/gf180mcuD/libs.ref/gf180mcu_as_sc_mcu7t3v3/verilog/gf180mcu_as_sc_mcu7t3v3.v")
-        sources.append(proj_path / "../openschnapp/src/ip_pixel_array.v")
-        sources.append(proj_path / "../routing/src/analog_shim.v")
 
     sources += [
+        # Blackbox macros (needed for RTL and GL)
+        proj_path / "../openschnapp/src/ip_pixel_array.v",
+        proj_path / "../routing/src/analog_shim.v",
+
         # IO pad models
         Path(pdk_root) / pdk / f"libs.ref/{pad}/verilog/{pad}.v",
-        
+
         # SRAM macros
         Path(pdk_root) / pdk / f"libs.ref/{sram}/verilog/{sram}__sram512x8m8wm1.v",
-        
+
         # Custom IP
         proj_path / "../ip/gf180mcu_ws_ip__logo/vh/gf180mcu_ws_ip__logo.v",
         proj_path / "../ip/gf180mcu_ws_ip__marker/vh/gf180mcu_ws_ip__marker.v",
         proj_path / "../ip/gf180mcu_ws_ip__qrcode_id/vh/gf180mcu_ws_ip__qrcode_id.v",
         proj_path / "../ip/gf180mcu_ws_ip__shuttle_id/vh/gf180mcu_ws_ip__shuttle_id.v",
         proj_path / "../ip/gf180mcu_ws_ip__project_id/vh/gf180mcu_ws_ip__project_id.v",
-        
+
     ]
 
     build_args = []
@@ -163,12 +408,18 @@ def chip_top_runner():
 
     plusargs = []
 
-    runner.test(
+    results = runner.test(
         hdl_toplevel=hdl_toplevel,
-        test_module="chip_top_tb,",
+        test_module="chip_top_tb",
         plusargs=plusargs,
         waves=True,
     )
+
+    # cocotb itself exits 0 even if tests fail
+    n_tests, n_fail = get_results(results)
+    print(f"chip_top{' (GL)' if gl else ''}: {n_tests - n_fail}/{n_tests} passed")
+    if n_fail:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
