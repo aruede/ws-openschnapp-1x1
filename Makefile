@@ -125,6 +125,20 @@ sim-gl: clone-pdk defines ## Run gate-level simulation with cocotb (after copy-f
 	cd cocotb; GL=1 PDK_ROOT=${PDK_ROOT} PDK=${PDK} SLOT=${SLOT} PAD=${PAD} SCL=${SCL} SRAM=${SRAM} python3 chip_top_tb.py
 .PHONY: sim-gl
 
+sim-cis-ctrl: ## Run the cis_ctrl RTL unit test with cocotb
+	cd cocotb; python3 cis_ctrl_tb.py
+.PHONY: sim-cis-ctrl
+
+CIS_CTRL_SRCS = src/cis_ctrl/cis_ctrl.sv src/cis_ctrl/sequencer.sv src/cis_ctrl/dwell_tick.sv src/cis_ctrl/cis_outbuf.sv
+CIS_CTRL_LIBS = $(PDK_ROOT)/$(PDK)/libs.ref/gf180mcu_as_sc_mcu7t3v3/verilog/gf180mcu_as_sc_mcu7t3v3.v
+
+lint-cis-ctrl: ## Lint cis_ctrl with Verilator (-Wall, waivers in lint/cis_ctrl.vlt)
+	verilator --lint-only -Wall --top-module cis_ctrl lint/cis_ctrl.vlt -v $(CIS_CTRL_LIBS) $(CIS_CTRL_SRCS)
+.PHONY: lint-cis-ctrl
+
+lint: lint-cis-ctrl ## Run all lint checks
+.PHONY: lint
+
 sim-view: ## View simulation waveforms in GTKWave
 	gtkwave cocotb/sim_build/chip_top.fst
 .PHONY: sim-view

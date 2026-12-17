@@ -45,17 +45,19 @@ module chip_core #(
     assign bidir_pd = '0;
 
     logic _unused;
-    assign _unused = &{bidir_in, rst_n, input_in};
+    assign _unused = &{bidir_in};
 
-    assign bidir_out = '0;   // or route debug signals here
+    // bidir[0] = cis_ctrl busy (frame scan in progress), others unused
+    logic busy;
+    assign bidir_out = {{(NUM_BIDIR_PADS-1){1'b0}}, busy};
 
+    // Must be a net (not logic): connected to inout ports of the macros
     wire [NUM_ANALOG_PADS-1:0] analog_shim;
 
     wire [191:0] row_sel;
     wire [255:0] col_sel;
     wire [255:0] pix_rst;
 
-    (* keep *)
     ip_pixel_array u_pixel_array (
         `ifdef USE_POWER_PINS
             .VDD     (VDD),
@@ -86,17 +88,20 @@ module chip_core #(
         .row_select(row_sel)
     );
 
-    (* keep *)
+    wire rst = ~rst_n;
+
+    // input[1] is unused (was seq_rst, merged into rst_n).
     cis_ctrl ctrl (
-        .clk_i     (clk),
-        .pix_rst_i (input_in[0]),
-        .cnt_rst_i (input_in[1]),
-        .row_adv_i (input_in[2]),
-        .col_adv_i (input_in[3]),
+        .clk_i         (clk),
+        .rst_i         (rst),
+        .pix_rst_i     (input_in[0]),
+        .frame_start_i (input_in[2]),
+        .dwell_sel_i   (input_in[4:3]),
 
         .row_sel_o (row_sel),
         .col_sel_o (col_sel),
-        .pix_rst_o (pix_rst)
+        .pix_rst_o (pix_rst),
+        .busy_o    (busy)
     );
 
     (* keep *) analog_shim u_shim_analog0 ( .pad(analog[0]), .route(analog_shim[0]));
