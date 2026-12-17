@@ -90,11 +90,11 @@ module chip_core #(
 
     wire rst = ~rst_n;
 
+    // input[1] is unused (was seq_rst, merged into rst_n).
     cis_ctrl ctrl (
         .clk_i         (clk),
         .rst_i         (rst),
         .pix_rst_i     (input_in[0]),
-        .seq_rst_i     (input_in[1]),
         .frame_start_i (input_in[2]),
         .dwell_sel_i   (input_in[4:3]),
 

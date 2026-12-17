@@ -1,5 +1,18 @@
-// SPDX-FileCopyrightText: © 2026 Openschnapp Authors
+// SPDX-FileCopyrightText: © 2026 Openschnapp Contributors
 // SPDX-License-Identifier: Apache-2.0
+
+// sequencer: frame scan FSM for the pixel array readout.
+//
+// - A rising edge on frame_start_i (2-FF synchronized plus edge detect)
+//   starts one frame. busy_o is high until the frame ends. Edges that
+//   arrive while busy are ignored.
+// - Column-major scan over COLS_PER_CH columns. Each column has one padding
+//   tick (no row selected, so the column can settle), then rows
+//   0..N_ROWS-1. That is COLS_PER_CH * (N_ROWS+1) ticks per frame.
+// - row_sel_o and col_ch_sel_o are one-hot, driven straight from flops,
+//   and all zero while idle.
+// - Each tick lasts 4^dwell_sel_i clocks (see dwell_tick).
+// - rst_i: async assert, sync deassert (from cis_ctrl).
 
 `default_nettype none
 
@@ -28,10 +41,6 @@ module sequencer #(
   logic frame_start_sync_d_q;
   logic frame_start_pulse;
 
-  // Reset to 1 (not 0): if frame_start_i is still held high when reset is
-  // released, the synchronizer must not see a 0->1 transition, otherwise a
-  // frame would start without a new frame_start edge. A fresh rising edge
-  // (input low, then high) is always required after reset.
   always_ff @(posedge clk_i or posedge rst_i) begin
     if (rst_i) begin
       frame_start_meta_q   <= 1'b1;
@@ -45,10 +54,6 @@ module sequencer #(
   end
 
   assign frame_start_pulse = frame_start_sync_q && !frame_start_sync_d_q;
-
-  // -------------------------------------------------------------
-  // Dwell counter
-  // -------------------------------------------------------------
 
   // -------------------------------------------------------------
   // Frame scan sequencer

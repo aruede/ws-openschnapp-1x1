@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2025 Project Template Contributors
+# SPDX-FileCopyrightText: © 2026 Openschnapp Contributors
 # SPDX-License-Identifier: Apache-2.0
 
 import os
@@ -31,7 +31,6 @@ class Testbench:
         self.dut.clk_i.value = 0
         self.dut.rst_i.value = 0
         self.dut.pix_rst_i.value = 0
-        self.dut.seq_rst_i.value = 0
         self.dut.frame_start_i.value = 0
         self.dut.dwell_sel_i.value = 0
         cocotb.start_soon(Clock(self.dut.clk_i, 10, "ns").start())
@@ -50,11 +49,11 @@ class Testbench:
     async def reset_cycle(self):
         self.dut.frame_start_i.value = 0
         self.dut.pix_rst_i.value = 1
-        self.dut.seq_rst_i.value = 1
+        self.dut.rst_i.value = 1
         await RisingEdge(self.dut.clk_i)
         await RisingEdge(self.dut.clk_i)
         self.dut.pix_rst_i.value = 0
-        self.dut.seq_rst_i.value = 0
+        self.dut.rst_i.value = 0
         for _ in range(4):
             await RisingEdge(self.dut.clk_i)
             await Timer(1, "ps")
@@ -133,20 +132,20 @@ class Testbench:
 async def test_reset_sync(dut):
     tb = Testbench(dut)
 
-    dut.seq_rst_i.value = 0
+    dut.rst_i.value = 0
     assert dut.seq_rst_sync.value == 'X'
 
     # Check seq reset asynchronous assertion
     await RisingEdge(dut.clk_i)
     await Timer(3, "ns")
-    dut.seq_rst_i.value = 1
+    dut.rst_i.value = 1
     await Timer(1, "ps")
     assert int(dut.seq_rst_sync.value) == 1
 
     # Check seq reset synchronous deassertion (should take 4 clock cycles)
     await RisingEdge(dut.clk_i)
     await Timer(3, "ns")
-    dut.seq_rst_i.value = 0
+    dut.rst_i.value = 0
     for _ in range(4):
         await tb.clock_cycle()
 
@@ -316,13 +315,13 @@ async def check_scan_starts_from_beginning(tb):
 
 @cocotb.test()
 async def test_abort_mid_scan(dut):
-    """Asserting seq_rst_i or rst_i in the middle of a frame must abort the
+    """Asserting rst_i in the middle of a frame must abort the
     scan immediately (async reset), keep the sequencer idle afterwards, and
     the next frame must start again from row 0 / column 0."""
     tb = Testbench(dut)
     frame_ticks = tb.frame_cycles(0)
 
-    for abort_sig in (dut.seq_rst_i, dut.rst_i):
+    for abort_sig in (dut.rst_i,):
         name = abort_sig._name
         await tb.reset_cycle()
         dut.dwell_sel_i.value = 0

@@ -1,5 +1,17 @@
-// SPDX-FileCopyrightText: © 2025 XXX Authors
+// SPDX-FileCopyrightText: © 2026 Openschnapp Contributors
 // SPDX-License-Identifier: Apache-2.0
+
+// cis_ctrl: digital readout control for the CIS pixel array.
+//
+// - Reset: rst_i (the only reset, from rst_n) goes through a 4-FF
+//   synchronizer (async assert, sync deassert) that resets the sequencer.
+// - The sequencer scans one column index across all channels in parallel:
+//   col_sel_o[ch*COLS_PER_CH + c] = col_ch_sel[c], for N_COLS/COLS_PER_CH
+//   channels.
+// - pix_rst_i is a global level with no synchronizer. A buffer tree
+//   (root -> channel blocks -> groups of 8) fans it out to every pix_rst_o.
+// - All array outputs are driven by cis_outbuf cells, which are
+//   hard-instantiated gf180mcu_as_sc_mcu7t3v3 buffers.
 
 `default_nettype none
 
@@ -11,7 +23,6 @@ module cis_ctrl #(
     input logic clk_i,
     input logic rst_i,
     input logic pix_rst_i,
-    input logic seq_rst_i,
     input logic frame_start_i,
     input logic [1:0] dwell_sel_i,
 
@@ -43,13 +54,11 @@ module cis_ctrl #(
   // Reset synchronizer: async assert, sync deassert
   // -------------------------------------------------------------
 
-  wire rst = rst_i | seq_rst_i;
-
   (* keep = "true" *)
   logic [3:0] rst_sync_q;
 
-  always_ff @(posedge clk_i or posedge rst) begin
-    if (rst) rst_sync_q <= '1;
+  always_ff @(posedge clk_i or posedge rst_i) begin
+    if (rst_i) rst_sync_q <= '1;
     else rst_sync_q <= {rst_sync_q[2:0], 1'b0};
   end
 

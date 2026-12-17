@@ -1,5 +1,34 @@
-// SPDX-FileCopyrightText: © 2026 Openschnapp Authors
+// SPDX-FileCopyrightText: © 2026 Openschnapp Contributors
 // SPDX-License-Identifier: Apache-2.0
+
+// dwell_tick: dwell-time prescaler for the frame scan sequencer.
+//
+// Produces a single-cycle clock-enable pulse (tick_o) that advances the
+// sequencer by one pixel. During a scan (busy_i = 1) it ticks once every
+// 4^dwell_sel_i clock cycles:
+//
+//   dwell_sel_i | 0 | 1 | 2  | 3
+//   cycles/tick | 1 | 4 | 16 | 64
+//
+// Operation:
+// - dwell_sel_i is an asynchronous board input, synchronized with 2-FF
+//   synchronizers (see the CDC note below).
+// - While idle, dwell_q follows the synchronized value. It is frozen while
+//   busy_i is high, so the dwell cannot change mid-frame.
+// - A 6-bit up-counter (pre_q) is held at 0 while idle and counts while busy.
+//   A tick is issued when the low 2*dwell_sel bits of the next count are all
+//   ones (thermometer mask compare). Because the counter starts from 0, the
+//   first dwell of a scan is as long as all the others.
+// - tick_o comes straight from a flop (glitch-free). Use it as an enable;
+//   never use it as a clock.
+//
+// Notes:
+// - With dwell_sel = 0, tick_o is also high while idle. The sequencer
+//   ignores it then.
+// - Every state is legal and the counter wraps, so an upset costs at most
+//   one wrong dwell period and then clears itself.
+// - Reset: rst_i must be an async-assert, sync-deassert reset (provided by
+//   cis_ctrl). The synchronizer flops have no reset.
 
 `default_nettype none
 
@@ -12,32 +41,30 @@ module dwell_tick (
     output logic      tick_o
 );
 
-  logic [1:0] dwell_meta_q, dwell_sync_q, dwell_q;
+  localparam integer        DwellPreWidth = 6;
+  logic [DwellPreWidth-1:0] pre_q;
+  logic [DwellPreWidth-1:0] pre_mask;
+  logic                     pix_tick_q;
+
+  (* keep = "true" *)
+  logic [1:0]               dwell_meta_q;
+  (* keep = "true" *)
+  logic [1:0]               dwell_sync_q;
+  logic [1:0]               dwell_q;
 
   // NOTE: dwell_sel_i is a multi-bit async bus synchronized bit by bit with
-  // plain 2-FF synchronizers. This is not a correct multi-bit CDC: on a
-  // change (e.g. 01 -> 10) the bits can resolve in different cycles, so
-  // dwell_sync_q may show a transient wrong value (00 or 11) for one cycle.
+  // plain 2-FF synchronizers. This is not a correct multi-bit CDC.
   // Accepted as sufficient here: dwell_sel_i is quasi-static (set from the
   // board while idle) and is frozen into dwell_q for the whole scan. Usage
   // requirement: keep dwell_sel_i stable for a few clock cycles before the
-  // frame_start rising edge, otherwise the wrong dwell may be latched for
-  // that frame. A proper fix would be a stability check (latch only after
-  // N equal samples) or a handshake.
+  // frame_start rising edge, otherwise the wrong dwell may be latched.
   always_ff @(posedge clk_i) begin
     dwell_meta_q <= dwell_sel_i;
     dwell_sync_q <= dwell_meta_q;
   end
 
-  // dwell_q tracks the synchronized input while idle and is frozen
-  // for the duration of a scan, so the dwell time cannot change mid-frame.
-  // In idle, use the value about to be latched.
-  logic [1:0] dwell_eff;
-  assign dwell_eff = busy_i ? dwell_q : dwell_sync_q;
-
-  localparam integer DwellPreWidth = 6;
-  logic [DwellPreWidth-1:0] pre_q;
-  logic [DwellPreWidth-1:0] pre_mask;
+  // dwell_q is frozen during a scan, the dwell time cannot chage mid-frame!
+  wire [1:0] dwell_eff = busy_i ? dwell_q : dwell_sync_q;
 
   always_comb begin
     case (dwell_eff)
@@ -49,7 +76,6 @@ module dwell_tick (
   end
 
   wire [DwellPreWidth-1:0] pre_d = busy_i ? pre_q + 1'b1 : '0;
-  logic pix_tick_q;
 
   always_ff @(posedge clk_i or posedge rst_i) begin
       if (rst_i) begin

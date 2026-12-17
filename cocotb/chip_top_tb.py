@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: © 2025 Project Template Contributors
+# SPDX-FileCopyrightText: © 2026 Openschnapp Contributors
 # SPDX-License-Identifier: Apache-2.0
 
 """Chip-level tests for chip_top.
@@ -8,8 +8,8 @@ its input ports (row_select / col_select / col_reset) are observed directly
 on the ip_pixel_array instance. This checks the complete path
 pad -> chip_core wiring -> cis_ctrl -> array ports, including pad mapping:
 
-  input[0] = pix_rst     input[1] = seq_rst     input[2] = frame_start
-  input[4:3] = dwell_sel input[5..] unused      bidir[0] = busy (others 0)
+  input[0] = pix_rst     input[2] = frame_start input[4:3] = dwell_sel
+  input[1], input[5..] unused                   bidir[0] = busy (others 0)
 """
 
 import os
@@ -35,9 +35,9 @@ hdl_toplevel = "chip_top"
 
 # Input pad indices (see chip_core.sv)
 IN_PIX_RST = 0
-IN_SEQ_RST = 1
 IN_FRAME_START = 2
 IN_DWELL_LSB = 3  # dwell_sel = input[4:3]
+IN_UNUSED_LOW = (1,)  # input[1]: was seq_rst, now unused
 IN_FIRST_UNUSED = 5
 BIDIR_BUSY = 0
 
@@ -91,6 +91,13 @@ class Chip:
         await self.cycles(5)
         self.dut.rst_n_PAD.value = 1
         await self.cycles(8)  # reset synchronizer release (4 stages) + margin
+
+    async def pulse_reset(self, hold=2, settle=8):
+        """Pulse rst_n_PAD low (aborts a running scan)."""
+        self.dut.rst_n_PAD.value = 0
+        await self.cycles(hold)
+        self.dut.rst_n_PAD.value = 1
+        await self.cycles(settle)
 
     # ---------------- observation ----------------
 
@@ -257,40 +264,31 @@ async def test_dwell_pads(dut):
             f"dwell pads = {dwell}: expected {4**dwell} cycles/tick, got {periods}"
         )
         # Abort the frame to keep the test short.
-        chip.set_input(IN_SEQ_RST, 1)
-        await chip.cycles(2)
-        chip.set_input(IN_SEQ_RST, 0)
-        await chip.cycles(8)
+        await chip.pulse_reset()
         chip.check_idle(f"after dwell {dwell}")
 
 
 @cocotb.test()
 async def test_abort_via_pads(dut):
-    """seq_rst (input[1]) and rst_n abort a running scan; the array is
+    """rst_n aborts a running scan; the array is
     deselected, the chip stays idle, and the next frame starts from row 0 /
     column 0."""
     chip = Chip(dut)
     await chip.start_up()
     chip.set_dwell(0)
 
-    for name in ("seq_rst", "rst_n"):
+    for name in ("rst_n",):
         await chip.start_frame()
         await chip.cycles(chip.frame_ticks // 2)
         assert chip.busy == 1
         mid = chip.tick_index()
         dut._log.info(f"Aborting with {name} at tick {mid}/{chip.frame_ticks}")
 
-        if name == "seq_rst":
-            chip.set_input(IN_SEQ_RST, 1)
-        else:
-            dut.rst_n_PAD.value = 0
+        dut.rst_n_PAD.value = 0
         await chip.cycles(3)
         chip.check_idle(f"{name} asserted")
 
-        if name == "seq_rst":
-            chip.set_input(IN_SEQ_RST, 0)
-        else:
-            dut.rst_n_PAD.value = 1
+        dut.rst_n_PAD.value = 1
         # frame_start pad is still high: no frame may start by itself.
         for _ in range(20):
             await chip.cycles()
@@ -303,15 +301,12 @@ async def test_abort_via_pads(dut):
             assert idx == expected, f"Restart after {name}: expected tick {expected}, got {idx}"
             await chip.cycles()
 
-        chip.set_input(IN_SEQ_RST, 1)
-        await chip.cycles(2)
-        chip.set_input(IN_SEQ_RST, 0)
-        await chip.cycles(8)
+        await chip.pulse_reset()
 
 
 @cocotb.test()
 async def test_unused_inputs_ignored(dut):
-    """Toggling the unused input pads (input[5..]) randomly during a scan
+    """Toggling the unused input pads (input[1], input[5..]) randomly during a scan
     has no effect: the scan advances exactly one tick per clock and pix_rst
     stays inactive."""
     chip = Chip(dut)
@@ -322,7 +317,7 @@ async def test_unused_inputs_ignored(dut):
     rng = random.Random(1234)
     prev = chip.tick_index()
     for _ in range(min(500, chip.frame_ticks - 10)):
-        for bit in range(IN_FIRST_UNUSED, chip.n_inputs):
+        for bit in (*IN_UNUSED_LOW, *range(IN_FIRST_UNUSED, chip.n_inputs)):
             chip.set_input(bit, rng.getrandbits(1))
         await chip.cycles()
         idx = chip.tick_index()

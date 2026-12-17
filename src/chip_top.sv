@@ -172,8 +172,8 @@ module chip_top #(
     generate
     for (genvar i=0; i<NUM_INPUT_PADS; i++) begin : inputs
         // TODO(open, check with analog/board side): consider Schmitt-trigger
-        // pads (in_s) at least for input[1] (seq_rst, async reset like rst_n)
-        // and input[0] (pix_rst, buffered straight to the pixel array).
+        // pads (in_s) at least for input[0] (pix_rst, buffered straight to
+        // the pixel array).
         // input[2] (frame_start) and input[4:3] (dwell_sel) are synchronized
         // and less critical. See chip_core for the input mapping.
         (* keep *)
