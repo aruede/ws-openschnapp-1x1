@@ -84,15 +84,15 @@ jobs:
       - name: Clone the PDK
         run: |
           nix develop --command make clone-pdk
+      - name: Make Openschnapp Hard-Macro
+        run: |
+          nix develop --command make openschnapp
       - name: Run RTL simulation
         run: |
           nix develop --command make sim
           # cocotb also returns 0 upon failure
           # check the simulation results
           ! grep failure cocotb/sim_build/results.xml
-      - name: Make Openschnapp Hard-Macro
-        run: |
-          nix develop --command make openschnapp
       - name: Implement the Chip
         if: success() || failure()
         run: |
