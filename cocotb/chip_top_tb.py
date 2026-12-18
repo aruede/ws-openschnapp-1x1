@@ -358,7 +358,7 @@ def chip_top_runner():
         sources.append(proj_path / "../src/cis_ctrl/sequencer.sv")
         sources.append(proj_path / "../src/cis_ctrl/dwell_tick.sv")
         sources.append(proj_path / "../src/cis_ctrl/cis_outbuf.sv")
-        sources.append(proj_path / "../gf180mcu/ciel/gf180mcu/versions/2fdf40d5736413bb321c31418462aefc17b919b8/gf180mcuD/libs.ref/gf180mcu_as_sc_mcu7t3v3/verilog/gf180mcu_as_sc_mcu7t3v3.v")
+        sources.append(proj_path / "../gf180mcu/gf180mcuD/libs.ref/gf180mcu_as_sc_mcu7t3v3/verilog/gf180mcu_as_sc_mcu7t3v3.v")
 
     sources += [
         # Blackbox macros (needed for RTL and GL)
@@ -367,9 +367,6 @@ def chip_top_runner():
 
         # IO pad models
         Path(pdk_root) / pdk / f"libs.ref/{pad}/verilog/{pad}.v",
-
-        # SRAM macros
-        Path(pdk_root) / pdk / f"libs.ref/{sram}/verilog/{sram}__sram512x8m8wm1.v",
 
         # Custom IP
         proj_path / "../ip/gf180mcu_ws_ip__logo/vh/gf180mcu_ws_ip__logo.v",
