@@ -163,6 +163,8 @@ NON_DEFAULT_RULES:
       - "2.00"
       - Metal4
       - "2.00"
+      - Metal5
+      - "2.00"
     spacing:
       - Metal1
       - "0.50"
@@ -171,6 +173,8 @@ NON_DEFAULT_RULES:
       - Metal3
       - "0.50"
       - Metal4
+      - "0.50"
+      - Metal5
       - "0.50"
     via:
       - Via1_2X2_0_60_10_60_H_H
@@ -185,6 +189,10 @@ NON_DEFAULT_RULES:
       - Via3_2X2_0_60_10_60_H_V
       - Via3_2X2_0_60_10_60_V_H
       - Via3_2X2_0_60_10_60_V_V
+      - Via4_2X2_10_60_10_60_H_H
+      - Via4_2X2_10_60_10_60_H_V
+      - Via4_2X2_10_60_10_60_V_H
+      - Via4_2X2_10_60_10_60_V_V
 
 DRT_ASSIGN_NDR:
   "analog_shim": NDR_analog
