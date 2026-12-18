@@ -56,7 +56,11 @@ class Chip:
         self._inputs = 0
         # Pixel array instance: hierarchical in RTL, escaped flat name in GL.
         if gl:
-            self.array = dut["i_chip_core.u_pixel_array"]
+            class _GLArray:
+                row_select = dut.tb_row_select
+                col_select = dut.tb_col_select
+                col_reset  = dut.tb_col_reset
+            self.array = _GLArray
         else:
             self.array = dut.i_chip_core.u_pixel_array
         self.n_rows = len(self.array.row_select)
@@ -348,7 +352,7 @@ def chip_top_runner():
             sources.append(Path(pdk_root) / pdk / "libs.ref" / scl / "verilog" / "primitives.v")
 
         # We use the powered netlist
-        sources.append(proj_path / f"../final/pnl/{hdl_toplevel}.pnl.v")
+        sources.append(proj_path / f"build_gl_probed.pnl.v")
 
         defines.update({"FUNCTIONAL": True, "USE_POWER_PINS": True})
     else:
