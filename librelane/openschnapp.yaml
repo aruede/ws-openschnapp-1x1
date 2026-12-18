@@ -13,7 +13,7 @@ bottom:
   height: 20
 
 right:
-  ip: "ip_frame_right"
+  ip: "aux_frame_right"
   width: 5
 
 column_switch:
