@@ -1,0 +1,11 @@
+name: ip_pixel_array
+technology: gf180mcuD
+family: nd2ps_15um
+
+array:
+  rows: 192
+  columns: 256
+  outputs: 8
+
+layout:
+  rotation: 90

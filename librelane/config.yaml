@@ -321,14 +321,14 @@ MACROS:
 
   ip_pixel_array:
     gds:
-      - dir::../openschnapp/gds/ip_pixel_array.gds
+      - dir::../openschnapp/build/gds/ip_pixel_array.gds
     lef:
-      - dir::../openschnapp/lef/ip_pixel_array.lef
+      - dir::../openschnapp/build/lef/ip_pixel_array.lef
     vh:
-      - dir::../openschnapp/src/ip_pixel_array.v
+      - dir::../openschnapp/build/src/ip_pixel_array.v
     lib:
       "*":
-        - dir::../openschnapp/lib/ip_pixel_array.lib
+        - dir::../openschnapp/build/lib/ip_pixel_array.lib
 
     instances:
       i_chip_core.u_pixel_array :
