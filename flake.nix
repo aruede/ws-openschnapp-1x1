@@ -50,6 +50,13 @@
         in
         {
           default = pkgs.librelane-shell.override ({
+            extra-env = [
+              {
+                name = "PDK_ROOT";
+                eval = ''"$(git rev-parse --show-toplevel)/gf180mcu"'';
+              }
+            ];
+
             extra-packages = with pkgs; [
               # Utilities
               gnumake
