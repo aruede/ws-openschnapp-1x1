@@ -47,9 +47,10 @@ module chip_core #(
     logic _unused;
     assign _unused = &{bidir_in};
 
-    // bidir[0] = cis_ctrl busy (frame scan in progress), others unused
-    logic busy;
-    assign bidir_out = {{(NUM_BIDIR_PADS-1){1'b0}}, busy};
+    // bidir[0] = cis_ctrl sample strobe (high in the last cycle of every
+    // row step), others unused
+    logic strobe;
+    assign bidir_out = {{(NUM_BIDIR_PADS-1){1'b0}}, strobe};
 
     // Must be a net (not logic): connected to inout ports of the macros
     wire [NUM_ANALOG_PADS-1:0] analog_shim;
@@ -101,7 +102,8 @@ module chip_core #(
         .row_sel_o (row_sel),
         .col_sel_o (col_sel),
         .pix_rst_o (pix_rst),
-        .busy_o    (busy)
+        .busy_o    (),
+        .strobe_o  (strobe)
     );
 
     (* keep *) analog_shim u_shim_analog0 ( .pad(analog[0]), .route(analog_shim[0]));

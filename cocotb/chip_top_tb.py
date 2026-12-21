@@ -9,7 +9,10 @@ on the ip_pixel_array instance. This checks the complete path
 pad -> chip_core wiring -> cis_ctrl -> array ports, including pad mapping:
 
   input[0] = pix_rst     input[2] = frame_start input[4:3] = dwell_sel
-  input[1], input[5..] unused                   bidir[0] = busy (others 0)
+  input[1], input[5..] unused                   bidir[0] = strobe (others 0)
+
+There is no busy pad. A frame is running exactly while a column is selected,
+so the tests read frame activity from the array's col_select port.
 """
 
 import os
@@ -39,7 +42,7 @@ IN_FRAME_START = 2
 IN_DWELL_LSB = 3  # dwell_sel = input[4:3]
 IN_UNUSED_LOW = (1,)  # input[1]: was seq_rst, now unused
 IN_FIRST_UNUSED = 5
-BIDIR_BUSY = 0
+BIDIR_STROBE = 0
 
 # Array organisation (must match ip_pixel_array / cis_ctrl defaults)
 COLS_PER_CH = 32
@@ -106,8 +109,13 @@ class Chip:
     # ---------------- observation ----------------
 
     @property
-    def busy(self):
-        return int(self.dut.bidir_PAD.value) >> BIDIR_BUSY & 1
+    def strobe(self):
+        return int(self.dut.bidir_PAD.value) >> BIDIR_STROBE & 1
+
+    @property
+    def scanning(self):
+        """A frame is running (cis_ctrl busy): exactly while a column is selected."""
+        return int(self.col_select() != 0)
 
     def bidir(self):
         """All bidir pads; int() fails on X/Z, i.e. if a pad is not driven."""
@@ -128,7 +136,7 @@ class Chip:
     def check_idle(self, where=""):
         assert self.row_select() == 0, f"{where}: row_select not idle: {self.row_select():#x}"
         assert self.col_select() == 0, f"{where}: col_select not idle: {self.col_select():#x}"
-        assert self.busy == 0, f"{where}: busy pad high"
+        assert self.strobe == 0, f"{where}: strobe pad high"
 
     def tick_index(self):
         """Scan position from the array ports: col * (n_rows + 1) + slot,
@@ -149,19 +157,19 @@ class Chip:
     def frame_ticks(self):
         return COLS_PER_CH * (self.n_rows + 1)
 
-    async def wait_busy(self, value, timeout=100_000):
+    async def wait_scanning(self, value, timeout=100_000):
         for n in range(timeout):
-            if self.busy == value:
+            if self.scanning == value:
                 return n
             await self.cycles()
-        raise AssertionError(f"Timeout waiting for busy pad == {value}")
+        raise AssertionError(f"Timeout waiting for scanning == {value}")
 
     async def start_frame(self):
-        """Rising edge on frame_start; returns once the busy pad is high."""
+        """Rising edge on frame_start; returns in the first cycle of the frame."""
         self.set_input(IN_FRAME_START, 0)
         await self.cycles(4)
         self.set_input(IN_FRAME_START, 1)
-        await self.wait_busy(1, timeout=20)
+        await self.wait_scanning(1, timeout=20)
 
     async def measure_tick_period(self, n=4, timeout=5000):
         """Cycles between consecutive changes of the array row_select."""
@@ -183,7 +191,7 @@ class Chip:
 @cocotb.test()
 async def test_idle_after_reset(dut):
     """After rst_n the array is deselected, nothing is reset, and all bidir
-    pads are actively driven low (busy = 0, unused outputs = 0)."""
+    pads are actively driven low (strobe = 0, unused outputs = 0)."""
     chip = Chip(dut)
     await chip.start_up()
 
@@ -228,25 +236,59 @@ async def test_pix_rst_pad(dut):
 async def test_full_frame_via_pads(dut):
     """One complete frame at dwell 0, started via the frame_start pad, checked
     at the array ports every clock: correct scan order, one-hot selection,
-    busy pad high for exactly one frame, idle afterwards."""
+    frame exactly frame_ticks long, idle afterwards. At dwell 0 every row
+    step is one cycle long, so the strobe pad is high in every row step and
+    low in every padding step."""
     chip = Chip(dut)
     await chip.start_up()
     chip.set_dwell(0)
     await chip.start_frame()
 
-    busy_cycles = 0
+    frame_cycles = 0
     expected = 0
-    while chip.busy:
+    while chip.scanning:
         idx = chip.tick_index()
         assert idx == expected, f"Scan order: expected tick {expected}, got {idx}"
+        is_row_step = idx % (chip.n_rows + 1) != 0
+        assert chip.strobe == int(is_row_step), (
+            f"Tick {idx}: strobe pad {chip.strobe}, expected {int(is_row_step)}"
+        )
         expected += 1
-        busy_cycles += 1
+        frame_cycles += 1
         await chip.cycles()
-        assert busy_cycles <= chip.frame_ticks, "busy pad high longer than one frame"
+        assert frame_cycles <= chip.frame_ticks, "frame longer than frame_ticks"
 
-    assert busy_cycles == chip.frame_ticks, (
-        f"Frame lasted {busy_cycles} cycles, expected {chip.frame_ticks}"
+    assert frame_cycles == chip.frame_ticks, (
+        f"Frame lasted {frame_cycles} cycles, expected {chip.frame_ticks}"
     )
+    for _ in range(10):
+        chip.check_idle("after frame")
+        await chip.cycles()
+
+
+@cocotb.test()
+async def test_strobe_pad(dut):
+    """One complete frame at dwell 1 (4 cycles per step), checked every clock:
+    the strobe pad is high only in the last cycle of each row step, never in
+    padding steps, and pulses once per pixel row step."""
+    chip = Chip(dut)
+    await chip.start_up()
+    chip.set_dwell(1)
+    await chip.cycles(4)
+    await chip.start_frame()
+
+    steps_per_col = chip.n_rows + 1
+    strobes = 0
+    for n in range(chip.frame_ticks * 4):
+        step, phase = divmod(n, 4)
+        expected = int(step % steps_per_col != 0 and phase == 3)
+        assert chip.strobe == expected, (
+            f"Cycle {n} (step {step}, phase {phase}): strobe pad {chip.strobe}, expected {expected}"
+        )
+        strobes += chip.strobe
+        await chip.cycles()
+
+    assert strobes == COLS_PER_CH * chip.n_rows, f"{strobes} strobe pulses in one frame"
     for _ in range(10):
         chip.check_idle("after frame")
         await chip.cycles()
@@ -284,7 +326,7 @@ async def test_abort_via_pads(dut):
     for name in ("rst_n",):
         await chip.start_frame()
         await chip.cycles(chip.frame_ticks // 2)
-        assert chip.busy == 1
+        assert chip.scanning == 1
         mid = chip.tick_index()
         dut._log.info(f"Aborting with {name} at tick {mid}/{chip.frame_ticks}")
 
@@ -327,7 +369,7 @@ async def test_unused_inputs_ignored(dut):
         idx = chip.tick_index()
         assert idx == prev + 1, f"Scan disturbed by unused inputs: {prev} -> {idx}"
         assert chip.col_reset() == 0, "col_reset toggled by unused inputs"
-        assert chip.busy == 1
+        assert chip.scanning == 1
         prev = idx
 
 

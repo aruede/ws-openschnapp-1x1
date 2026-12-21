@@ -20,7 +20,9 @@
 //   ones (thermometer mask compare). Because the counter starts from 0, the
 //   first dwell of a scan is as long as all the others.
 // - tick_o comes straight from a flop (glitch-free). Use it as an enable;
-//   never use it as a clock.
+//   never use it as a clock. tick_next_o is the flop's D input (the value
+//   tick_o will have in the next cycle), for registering signals that must
+//   line up with tick_o.
 //
 // Notes:
 // - With dwell_sel = 0, tick_o is also high while idle. The sequencer
@@ -38,13 +40,15 @@ module dwell_tick (
     input logic       busy_i,
     input logic [1:0] dwell_sel_i,
 
-    output logic      tick_o
+    output logic      tick_o,
+    output logic      tick_next_o  // value tick_o takes in the next cycle
 );
 
   localparam integer        DwellPreWidth = 6;
   logic [DwellPreWidth-1:0] pre_q;
   logic [DwellPreWidth-1:0] pre_mask;
   logic                     pix_tick_q;
+  logic                     pix_tick_d;
 
   (* keep = "true" *)
   logic [1:0]               dwell_meta_q;
@@ -76,6 +80,7 @@ module dwell_tick (
   end
 
   wire [DwellPreWidth-1:0] pre_d = busy_i ? pre_q + 1'b1 : '0;
+  assign pix_tick_d = ((pre_d & pre_mask) == pre_mask);
 
   always_ff @(posedge clk_i or posedge rst_i) begin
       if (rst_i) begin
@@ -84,12 +89,13 @@ module dwell_tick (
           dwell_q <= '0;
       end else begin
           pre_q      <= pre_d;
-          pix_tick_q <= ((pre_d & pre_mask) == pre_mask);
+          pix_tick_q <= pix_tick_d;
           if (!busy_i) dwell_q <= dwell_sync_q;
       end
   end
 
-  assign tick_o = pix_tick_q;
+  assign tick_o      = pix_tick_q;
+  assign tick_next_o = pix_tick_d;
 
 endmodule
 

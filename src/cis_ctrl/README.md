@@ -22,7 +22,7 @@ when.
 | Clock | 1 MHz nominal (`CLOCK_PERIOD` in `librelane/config.yaml`) |
 | Reset | `rst_n` pad, active low, asynchronous |
 | Outputs to the array | 192 row selects, 256 column selects, 256 column resets, all active high |
-| Status to the board | `busy`: high while a frame is being scanned |
+| Status to the board | `strobe`: high in the last clock cycle of every pixel step, the moment to sample |
 
 ## How the array is read
 
@@ -46,10 +46,11 @@ row 191  [ . . . . . ]      [ . . . . . ]           [ . . . . . ]
 One frame looks like this (`D` = clock cycles per step):
 
 ```
-busy      __/‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾\____
 step        | idle | row 0 | row 1 | ... | row 191 | idle | row 0 | ... | row 191 |
 column      |<------------- column 0 ------------->|<-- column 1 ...  column 31 ->|
             |<-D-->|
+strobe    __________/‾\_____/‾\_ ... ______/‾\______________/‾\_ ... ______/‾\____
+                    |<1>|  (last cycle of each row step; none in idle steps)
 ```
 
 * The **idle step** (no row selected) at the start of each column gives the
@@ -59,7 +60,22 @@ column      |<------------- column 0 ------------->|<-- column 1 ...  column 31 
 * Exactly one row and one column index are selected during every other step.
   Each select line comes straight from a flip-flop, so the select lines do not
   glitch.
-* Outside a frame, no row and no column is selected.
+* Outside a frame, no row and no column is selected, and `strobe` is low.
+
+### The sample strobe
+
+`strobe` goes high for the **last clock cycle of every row step** and is low in
+idle steps and outside a frame. It comes straight from a flip-flop, so it does
+not glitch.
+
+* At `dwell_sel` 1 to 3 it is a one-cycle pulse per pixel. Its rising edge comes
+  `D - 1` cycles after the row was selected, so the pixel has had as much
+  time to settle as the step allows. Use the rising edge to trigger the ADC.
+  The row changes at the end of that cycle, when `strobe` falls.
+* At `dwell_sel` 0 a step is one cycle, so `strobe` stays high for all 192
+  rows of a column and drops for one cycle in each idle step. Treat it as a
+  "pixel valid" signal that the board reads on every clock: each clock cycle
+  in which `strobe` is high carries one pixel.
 
 ### Frame time
 
@@ -87,7 +103,7 @@ These are the connections in `src/chip_core.sv`:
 | `input[1]` | – | in | Unused. |
 | `input[2]` | `frame_start_i` | in | A rising edge starts one frame. |
 | `input[4:3]` | `dwell_sel_i` | in | Step length: 4^`dwell_sel` clock cycles. |
-| `bidir[0]` | `busy_o` | out | High while a frame is being scanned. |
+| `bidir[0]` | `strobe_o` | out | Sample strobe: high in the last cycle of every row step. |
 | `analog[2*ch]` | `sf_out[ch]` | analog | Raw pixel output (source follower) of channel `ch`. |
 | `analog[2*ch+1]` | `buf_out[ch]` | analog | Amplified output of channel `ch` (pixel minus dummy pixel). |
 
@@ -111,18 +127,14 @@ listed here because the board needs them to read a frame.
 3. **Start the readout.** Make a rising edge on `frame_start`. Keep
    `dwell_sel` stable from a few clock cycles before this edge until the frame
    ends.
-4. **Sample.** `busy` rises 2 to 3 clock cycles after the edge. Count clock
-   cycles from the rising clock edge where `busy` goes high. Step `k`
-   (counting from 0) lasts from cycle `k*D` to cycle `(k+1)*D`, where
-   `D = 4^dwell_sel`. From `k`:
-   * `col  = k / 193` (integer division)
-   * `slot = k % 193`. Slot 0 is the idle step; slot `s > 0` is row `s - 1`.
-   * During that step, channel `ch` outputs the pixel at row `s - 1`, physical
-     column `ch*32 + col`.
-
-   Sample late in each step, after the analog output has settled.
-5. **End.** `busy` falls 6176 x `D` cycles after it rose. Nothing is selected
-   after that.
+4. **Sample.** The frame starts 2 to 3 clock cycles after the edge. Sample
+   the analog outputs once for every clock cycle in which `strobe` is high
+   (see [The sample strobe](#the-sample-strobe)). Count these samples from 0
+   since the `frame_start` edge. Sample `j` is:
+   * `col = j / 192` (integer division), `row = j % 192`;
+   * channel `ch` carries the pixel at physical column `ch*32 + col`.
+5. **End.** The frame ends after 32 x 192 = 6144 samples, 6176 x `D` cycles
+   after it started. Nothing is selected after that, and `strobe` stays low.
 
 To capture the next frame, bring `frame_start` low for at least 2 clock cycles
 and raise it again.
@@ -136,8 +148,11 @@ and raise it again.
   new rising edge is needed.
 * `dwell_sel` is read once, when a frame starts. Changing it during a frame has
   no effect until the next frame.
-* `rst_n` low stops a frame at once: `busy` and all selects go low without
+* `rst_n` low stops a frame at once: `strobe` and all selects go low without
   waiting for a clock edge. The next frame starts from the beginning.
+* If the board sees fewer than 6144 samples, the frame was cut short, either by
+  `rst_n` or by the illegal-state recovery (see
+  [Limitations](#limitations)). Use a timeout of 6176 x `D` cycles to detect it.
 * `pix_rst` is **not** synchronized to the clock and is not tied to the scan.
   It goes through buffers only, so its effect on the array does not depend on
   the clock. Raising it during a frame resets the pixels while they are being
@@ -158,8 +173,8 @@ frame_start ->| | sequencer                   |  row_sel (192) --[buf]---|--> ro
               | |  one-hot row counter (193)  |  col_ch_sel (32) -[buf]--|-+ (x8 fan-out)
               | |  one-hot column counter (32)|                          | +-[buf]--> col_sel_o (256)
 dwell_sel --->| |  +-------------------------+|                          |
-              | |  | dwell_tick: prescaler   ||  busy -------------------|--> busy_o
-              | |  | 1/4/16/64 cycles a step ||                          |
+              | |  | dwell_tick: prescaler   ||  strobe -----------------|--> strobe_o
+              | |  | 1/4/16/64 cycles a step ||  busy -------------------|--> busy_o (no pad)
               | |  +-------------------------+|                          |
               | +-----------------------------+                          |
               |                                                          |
@@ -170,7 +185,7 @@ dwell_sel --->| |  +-------------------------+|                          |
 | File | Purpose |
 |---|---|
 | `cis_ctrl.sv` | Top level: reset synchronizer, sequencer instance, output buffer trees. |
-| `sequencer.sv` | Frame scan state machine: `frame_start` synchronizer and edge detector, one-hot row and column registers, `busy`. |
+| `sequencer.sv` | Frame scan state machine: `frame_start` synchronizer and edge detector, one-hot row and column registers, `strobe`, `busy`, illegal-state recovery. |
 | `dwell_tick.sv` | Prescaler: a one-cycle pulse that advances the sequencer every 4^`dwell_sel` cycles. Synchronizes `dwell_sel` and holds it for the whole frame. |
 | `cis_outbuf.sv` | Output driver: a `buff_4` followed by a `buff_16` from the `gf180mcu_as_sc_mcu7t3v3` library, instantiated directly so synthesis keeps them. |
 
@@ -204,10 +219,13 @@ Frame length in steps is `COLS_PER_CH x (N_ROWS + 1)`.
 
 These are the known limitations of the current version.
 
-* **No pixel timing output.** The board sees only `busy`. It must work out which
-  pixel is on the outputs by counting clock cycles, which needs the same clock
-  and the same `dwell_sel`. There is no sample strobe and no line or frame
-  marker.
+* **No frame or line marker on a pad.** `busy` is not connected to a pad any
+  more. The board tells pixels apart only by counting `strobe` samples from
+  its own `frame_start` edge. The idle step at each column start shows up as a
+  gap in `strobe`, but there is no explicit marker for the frame start.
+* **The strobe is a single fixed cycle.** At `dwell_sel` 0 it gives no
+  settling time and no edge between pixels. The board has to sample on the
+  clock instead.
 * **Rows switch on the same clock edge.** When the scan moves from row `r` to
   row `r+1`, one row turns off as the next turns on. Small delay differences
   can leave both briefly connected to the column line. Sample late in the step.
@@ -222,10 +240,12 @@ These are the known limitations of the current version.
   `frame_start`.
 * **Full frame only.** There is no region of interest, single-pixel hold or
   other debug mode.
-* **No recovery from a corrupted counter.** If a disturbance (for example
-  a supply glitch) clears the row or column register during a frame, the scan
-  stops with `busy` stuck high. Only `rst_n` recovers it. If a disturbance sets
-  extra bits, they clear by themselves within one frame.
+* **A corrupted counter ends the frame early.** If a disturbance (for example
+  a supply glitch) clears the row or column register during a frame, the
+  sequencer ends the frame on the next clock edge instead of hanging. The
+  board sees fewer than 6144 samples and must start a new frame. If a
+  disturbance sets extra bits, the wrong pixels are selected until those bits
+  shift out, within one frame. Nothing flags this case.
 * **No configuration interface.** All settings come from pads.
 
 ## Verification
@@ -242,6 +262,10 @@ The unit tests check:
 * that `dwell_sel` is latched at frame start;
 * that a rising edge on `frame_start` during a frame is ignored;
 * that reset stops a frame immediately;
+* `strobe`, cycle by cycle, over a whole frame at every dwell setting the time
+  budget allows;
+* that a cleared row or column register ends the frame, and the next frame
+  starts normally;
 * the reset synchronizer;
 * `pix_rst` fan-out.
 
@@ -249,3 +273,7 @@ The unit tests check:
 whole chip.
 
 Run all commands from the repository root inside the project's Nix shell.
+
+## AI Disclaimer
+
+Cis_ctrl is an AI-assisted development (Claude Code Opus 5.5 and Sonnet 4.5).

@@ -411,6 +411,97 @@ async def test_frame_start_ignored_during_scan(dut):
         assert int(dut.busy_o.value) == 0
 
 
+@cocotb.test()
+async def test_strobe(dut):
+    """strobe_o is high exactly in the last clock cycle of every row step,
+    never in a padding step, and never outside a frame. Checked cycle by
+    cycle for every dwell setting that fits SCAN_CYCLE_BUDGET."""
+    tb = Testbench(dut)
+    dwells = [d for d in range(4) if d == 0 or tb.frame_cycles(d) <= SCAN_CYCLE_BUDGET]
+
+    for dwell in dwells:
+        await tb.reset_cycle()
+        dut.dwell_sel_i.value = dwell
+        steps_per_col = tb.n_rows + 1
+        cycles_per_step = 4**dwell
+
+        # Idle: no strobe (at dwell 0 the prescaler ticks while idle).
+        for _ in range(8):
+            await tb.clock_cycle()
+            assert int(dut.strobe_o.value) == 0, f"dwell {dwell}: strobe_o high while idle"
+
+        dut.frame_start_i.value = 1
+        await tb.wait_busy(1)
+
+        n_strobes = 0
+        for n in range(tb.frame_cycles(dwell)):
+            step, phase = divmod(n, cycles_per_step)
+            is_row_step = step % steps_per_col != 0
+            expected = int(is_row_step and phase == cycles_per_step - 1)
+            got = int(dut.strobe_o.value)
+            assert got == expected, (
+                f"dwell {dwell}: cycle {n} (step {step}, phase {phase}): "
+                f"strobe_o {got}, expected {expected}"
+            )
+            if got:
+                # The strobe must coincide with a selected row.
+                assert int(dut.row_sel_o.value) != 0, f"dwell {dwell}: strobe_o without a row at cycle {n}"
+                n_strobes += 1
+            await tb.clock_cycle()
+
+        assert n_strobes == tb.cols_per_ch * tb.n_rows, f"dwell {dwell}: {n_strobes} strobes"
+        assert int(dut.busy_o.value) == 0, f"dwell {dwell}: frame did not end on time"
+        for _ in range(8):
+            assert int(dut.strobe_o.value) == 0, f"dwell {dwell}: strobe_o high after frame"
+            await tb.clock_cycle()
+        dut.frame_start_i.value = 0
+
+
+@cocotb.test()
+async def test_illegal_state_recovery(dut):
+    """If the row or column one-hot register is cleared during a scan (e.g.
+    by an upset), the frame must end instead of hanging with busy_o high,
+    and the next frame must start normally from the beginning."""
+    tb = Testbench(dut)
+    seq = dut.i_sequencer
+    frame_ticks = tb.frame_cycles(0)
+
+    for reg in (seq.row_sel_q, seq.col_sel_q):
+        name = reg._name
+        await tb.reset_cycle()
+        dut.dwell_sel_i.value = 0
+        for _ in range(4):
+            await tb.clock_cycle()
+
+        dut.frame_start_i.value = 1
+        await tb.wait_busy(1)
+        for _ in range(frame_ticks // 2):
+            await tb.clock_cycle()
+        assert int(dut.busy_o.value) == 1
+
+        # Corrupt the register between clock edges.
+        await Timer(3, "ns")
+        reg.value = 0
+        await tb.clock_cycle()
+        await tb.clock_cycle()
+        assert int(dut.busy_o.value) == 0, f"{name} cleared: scan did not end"
+        tb.check_no_selection()
+        assert int(dut.strobe_o.value) == 0
+
+        # Stays idle until a new rising edge on frame_start.
+        for _ in range(20):
+            await tb.clock_cycle()
+            assert int(dut.busy_o.value) == 0
+            tb.check_no_selection()
+
+        dut.frame_start_i.value = 0
+        for _ in range(4):
+            await tb.clock_cycle()
+        dut.frame_start_i.value = 1
+        await check_scan_starts_from_beginning(tb)
+        dut.frame_start_i.value = 0
+
+
 def cis_ctrl_runner():
     """Build and test cis_ctrl once per selected parameter set.
 

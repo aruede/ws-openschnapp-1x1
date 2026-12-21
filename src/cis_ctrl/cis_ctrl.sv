@@ -8,6 +8,8 @@
 // - The sequencer scans one column index across all channels in parallel:
 //   col_sel_o[ch*COLS_PER_CH + c] = col_ch_sel[c], for N_COLS/COLS_PER_CH
 //   channels.
+// - strobe_o (sample strobe) is high in the last cycle of every row step;
+//   busy_o is high while a frame is scanned. Both come straight from flops.
 // - pix_rst_i is a global level with no synchronizer. A buffer tree
 //   (root -> channel blocks -> groups of 8) fans it out to every pix_rst_o.
 // - All array outputs are driven by cis_outbuf cells, which are
@@ -29,7 +31,8 @@ module cis_ctrl #(
     output logic [N_COLS-1:0] pix_rst_o,
     output logic [N_ROWS-1:0] row_sel_o,
     output logic [N_COLS-1:0] col_sel_o,
-    output logic              busy_o
+    output logic              busy_o,
+    output logic              strobe_o
 );
 
   // -------------------------------------------------------------
@@ -81,7 +84,8 @@ module cis_ctrl #(
       .dwell_sel_i(dwell_sel_i),
       .row_sel_o(row_sel),
       .col_ch_sel_o(col_ch_sel),
-      .busy_o(busy_o)
+      .busy_o(busy_o),
+      .strobe_o(strobe_o)
   );
 
   // -------------------------------------------------------------
