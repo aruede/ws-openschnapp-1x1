@@ -130,6 +130,10 @@ sim-cis-ctrl: clone-pdk ## Run the cis_ctrl RTL unit test with cocotb
 	cd cocotb; PDK_ROOT=${PDK_ROOT} PDK=${PDK} PDK_COMMIT=${PDK_COMMIT} python3 cis_ctrl_tb.py
 .PHONY: sim-cis-ctrl
 
+sim-pixel-cosim: clone-pdk ## Simulate cis_ctrl RTL + transistor-level pixel crop and capture an image (options: COSIM_ARGS="--help")
+	PDK_ROOT=${PDK_ROOT} PDK=${PDK} python3 sim/pixel_cosim/pixel_cosim.py $(COSIM_ARGS)
+.PHONY: sim-pixel-cosim
+
 CIS_CTRL_SRCS = src/cis_ctrl/cis_ctrl.sv src/cis_ctrl/sequencer.sv src/cis_ctrl/dwell_tick.sv src/cis_ctrl/cis_outbuf.sv
 CIS_CTRL_LIBS = $(PDK_ROOT)/$(PDK)/libs.ref/gf180mcu_as_sc_mcu7t3v3/verilog/gf180mcu_as_sc_mcu7t3v3.v
 

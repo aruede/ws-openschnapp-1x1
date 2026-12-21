@@ -12,3 +12,4 @@ analog/mag/*txt
 analog/mag/*.spice
 analog/mag/*.lvs.report
 cocotb/*.pnl.v
+sim/pixel_cosim/build/
