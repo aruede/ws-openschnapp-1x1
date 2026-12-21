@@ -126,8 +126,8 @@ sim-gl: clone-pdk defines ## Run gate-level simulation with cocotb (after copy-f
 	cd cocotb; GL=1 PDK_ROOT=${PDK_ROOT} PDK=${PDK} SLOT=${SLOT} PAD=${PAD} SCL=${SCL} SRAM=${SRAM} python3 chip_top_tb.py
 .PHONY: sim-gl
 
-sim-cis-ctrl: ## Run the cis_ctrl RTL unit test with cocotb
-	cd cocotb; python3 cis_ctrl_tb.py
+sim-cis-ctrl: clone-pdk ## Run the cis_ctrl RTL unit test with cocotb
+	cd cocotb; PDK_ROOT=${PDK_ROOT} PDK=${PDK} PDK_COMMIT=${PDK_COMMIT} python3 cis_ctrl_tb.py
 .PHONY: sim-cis-ctrl
 
 CIS_CTRL_SRCS = src/cis_ctrl/cis_ctrl.sv src/cis_ctrl/sequencer.sv src/cis_ctrl/dwell_tick.sv src/cis_ctrl/cis_outbuf.sv

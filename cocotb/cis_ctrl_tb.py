@@ -142,12 +142,25 @@ async def test_reset_sync(dut):
     await Timer(1, "ps")
     assert int(dut.seq_rst_sync.value) == 1
 
-    # Check seq reset synchronous deassertion (should take 4 clock cycles)
+    # Check seq reset synchronous deassertion: rst_i is released between clock
+    # edges; the synchronized reset must stay high for the next 3 rising edges
+    # and drop exactly at the 4th one.
     await RisingEdge(dut.clk_i)
     await Timer(3, "ns")
     dut.rst_i.value = 0
+    await Timer(1, "ps")
+    assert int(dut.seq_rst_sync.value) == 1, "seq reset released without a clock edge"
+    for edge in range(1, 5):
+        await tb.clock_cycle()
+        expected = 0 if edge == 4 else 1
+        assert int(dut.seq_rst_sync.value) == expected, (
+            f"seq_rst_sync after rising edge {edge}: {int(dut.seq_rst_sync.value)}, expected {expected}"
+        )
+
+    # It stays released.
     for _ in range(4):
         await tb.clock_cycle()
+        assert int(dut.seq_rst_sync.value) == 0
 
 
 async def scan_one_frame(tb, dwell):
@@ -412,6 +425,45 @@ async def test_frame_start_ignored_during_scan(dut):
 
 
 @cocotb.test()
+async def test_frame_start_high_through_reset(dut):
+    """frame_start_i held high while reset is released must not start a
+    frame: only a rising edge after reset starts one. Checked with
+    frame_start_i high before reset is asserted and rising during reset."""
+    tb = Testbench(dut)
+    await tb.reset_cycle()  # defined state, also when this test runs alone
+    dut.dwell_sel_i.value = 0
+
+    for case in ("high before reset", "rises during reset"):
+        if case == "high before reset":
+            dut.frame_start_i.value = 1
+            for _ in range(4):
+                await tb.clock_cycle()
+        dut.rst_i.value = 1
+        for _ in range(3):
+            await tb.clock_cycle()
+        if case == "rises during reset":
+            dut.frame_start_i.value = 1
+            for _ in range(3):
+                await tb.clock_cycle()
+        dut.rst_i.value = 0
+
+        # Reset synchronizer release plus ample margin: still idle.
+        for _ in range(30):
+            await tb.clock_cycle()
+            assert int(dut.busy_o.value) == 0, f"{case}: frame started without a rising edge"
+            assert int(dut.strobe_o.value) == 0, f"{case}: strobe_o high"
+            tb.check_no_selection()
+
+        # A real rising edge starts a frame from the beginning.
+        dut.frame_start_i.value = 0
+        for _ in range(4):
+            await tb.clock_cycle()
+        dut.frame_start_i.value = 1
+        await check_scan_starts_from_beginning(tb)
+        dut.frame_start_i.value = 0
+
+
+@cocotb.test()
 async def test_strobe(dut):
     """strobe_o is high exactly in the last clock cycle of every row step,
     never in a padding step, and never outside a frame. Checked cycle by
@@ -502,6 +554,23 @@ async def test_illegal_state_recovery(dut):
         dut.frame_start_i.value = 0
 
 
+def stdcell_model():
+    """Verilog model of the gf180mcu_as_sc_mcu7t3v3 cells used by cis_outbuf.
+
+    Taken from the PDK selected by PDK_ROOT and PDK (as the Makefile passes
+    them). If PDK_COMMIT is set, that exact ciel version is used; otherwise the
+    currently enabled version (PDK_ROOT/PDK)."""
+    pdk_root = Path(os.getenv("PDK_ROOT", Path(__file__).resolve().parent / "../gf180mcu"))
+    pdk = os.getenv("PDK", "gf180mcuD")
+    pdk_commit = os.getenv("PDK_COMMIT")
+    pdk_dir = pdk_root / "ciel" / "gf180mcu" / "versions" / pdk_commit / pdk if pdk_commit else pdk_root / pdk
+    model = pdk_dir / "libs.ref" / "gf180mcu_as_sc_mcu7t3v3" / "verilog" / "gf180mcu_as_sc_mcu7t3v3.v"
+    if not model.is_file():
+        sys.exit(f"Standard-cell model not found: {model}\n"
+                 f"Run 'make clone-pdk', or set PDK_ROOT / PDK / PDK_COMMIT.")
+    return model
+
+
 def cis_ctrl_runner():
     """Build and test cis_ctrl once per selected parameter set.
 
@@ -516,7 +585,7 @@ def cis_ctrl_runner():
         proj_path / "../src/cis_ctrl/sequencer.sv",
         proj_path / "../src/cis_ctrl/dwell_tick.sv",
         proj_path / "../src/cis_ctrl/cis_outbuf.sv",
-        proj_path / "../gf180mcu/ciel/gf180mcu/versions/2fdf40d5736413bb321c31418462aefc17b919b8/gf180mcuD/libs.ref/gf180mcu_as_sc_mcu7t3v3/verilog/gf180mcu_as_sc_mcu7t3v3.v",
+        stdcell_model(),
     ]
 
     selected = os.getenv("CIS_CFG", ",".join(CONFIGS)).split(",")
