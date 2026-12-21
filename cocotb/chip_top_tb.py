@@ -366,7 +366,7 @@ def chip_top_runner():
 
     sources += [
         # Blackbox macros (needed for RTL and GL)
-        proj_path / "../openschnapp/src/ip_pixel_array.v",
+        proj_path / "../openschnapp/build/src/ip_pixel_array.v",
         proj_path / "../routing/src/analog_shim.v",
 
         # IO pad models
