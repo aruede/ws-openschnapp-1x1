@@ -147,7 +147,6 @@ sim-view: ## View simulation waveforms in GTKWave
 
 .PHONY: openschnapp
 openschnapp:
-	rm -f openschnapp/config.yaml
 	$(MAKE) -C openschnapp CONFIG=$(CURDIR)/librelane/openschnapp.yaml
 
 .PHONY: clean-openschnapp
